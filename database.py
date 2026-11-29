@@ -45,6 +45,16 @@ def init_db():
         )
         """))
 
+        # Locations table
+        conn.execute(text(f"""
+        CREATE TABLE IF NOT EXISTS locations (
+            id {id_col},
+            name VARCHAR(100) UNIQUE NOT NULL,
+            icon VARCHAR(20) DEFAULT '📍',
+            created_at VARCHAR(50)
+        )
+        """))
+
         # Inventory table
         conn.execute(text(f"""
         CREATE TABLE IF NOT EXISTS inventory (
@@ -135,10 +145,33 @@ def init_db():
         if cat_count == 0:
             seed_categories(conn)
 
+        # Seed locations if empty
+        loc_count = conn.execute(text("SELECT COUNT(*) FROM locations")).scalar()
+        if loc_count == 0:
+            seed_locations(conn)
+
         # Seed initial data if inventory empty
         inv_count = conn.execute(text("SELECT COUNT(*) FROM inventory")).scalar()
         if inv_count == 0:
             seed_initial_data(conn)
+
+def seed_locations(conn):
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    defaults = [
+        ("Kitchen Pantry", "🍲"),
+        ("Fridge", "❄️"),
+        ("Freezer", "🧊"),
+        ("Study / Desk", "📚"),
+        ("Store Room", "📦"),
+        ("Bathroom / Utility", "🚿"),
+        ("Pooja Room", "🪔"),
+        ("Medicine Box", "💊"),
+    ]
+    for name, icon in defaults:
+        conn.execute(
+            text("INSERT INTO locations (name, icon, created_at) VALUES (:name, :icon, :created_at)"),
+            {"name": name, "icon": icon, "created_at": now}
+        )
 
 def seed_categories(conn):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

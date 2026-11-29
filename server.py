@@ -76,6 +76,10 @@ class CategoryCreate(BaseModel):
     name: str
     icon: Optional[str] = "📦"
 
+class LocationCreate(BaseModel):
+    name: str
+    icon: Optional[str] = "📍"
+
 class ShoppingItemCreate(BaseModel):
     inventory_id: Optional[int] = None
     item_name: str
@@ -139,6 +143,33 @@ def create_category(cat: CategoryCreate):
 def delete_category(cat_id: int):
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM categories WHERE id = :id"), {"id": cat_id})
+    return {"success": True}
+
+# ----------------- Locations Endpoints -----------------
+@app.get("/api/locations")
+def list_locations():
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT id, name, icon FROM locations ORDER BY name ASC")).fetchall()
+        return [{"id": r[0], "name": r[1], "icon": r[2] or "📍"} for r in rows]
+
+@app.post("/api/locations")
+def create_location(loc: LocationCreate):
+    name = loc.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Location name cannot be empty")
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with engine.begin() as conn:
+        existing = conn.execute(text("SELECT id FROM locations WHERE LOWER(name) = LOWER(:name)"), {"name": name}).fetchone()
+        if existing:
+            return {"success": True, "id": existing[0], "name": name, "message": "Location already exists"}
+        conn.execute(text("INSERT INTO locations (name, icon, created_at) VALUES (:name, :icon, :created_at)"),
+                     {"name": name, "icon": loc.icon or "📍", "created_at": now})
+    return {"success": True, "name": name}
+
+@app.delete("/api/locations/{loc_id}")
+def delete_location(loc_id: int):
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM locations WHERE id = :id"), {"id": loc_id})
     return {"success": True}
 
 # ----------------- Inventory Endpoints -----------------
@@ -231,6 +262,75 @@ def create_inventory_item(item: InventoryItemCreate):
             })
 
         log_activity(conn, item.updated_by, "inventory_add", f"Added '{item.name}' ({item.quantity} {item.unit}) to {item.storage_location}.")
+    return {"success": True}
+
+@app.put("/api/inventory/{item_id}")
+def update_inventory_item(item_id: int, item: InventoryItemUpdate):
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with engine.begin() as conn:
+        curr = conn.execute(text("SELECT * FROM inventory WHERE id = :id"), {"id": item_id}).mappings().fetchone()
+        if not curr:
+            raise HTTPException(status_code=404, detail="Item not found")
+
+        # Auto-create category or location if new
+        if item.category:
+            c_name = item.category.strip()
+            if not conn.execute(text("SELECT id FROM categories WHERE LOWER(name) = LOWER(:name)"), {"name": c_name}).fetchone():
+                conn.execute(text("INSERT INTO categories (name, icon, created_at) VALUES (:name, '📦', :now)"), {"name": c_name, "now": now})
+
+        if item.storage_location:
+            l_name = item.storage_location.strip()
+            if not conn.execute(text("SELECT id FROM locations WHERE LOWER(name) = LOWER(:name)"), {"name": l_name}).fetchone():
+                conn.execute(text("INSERT INTO locations (name, icon, created_at) VALUES (:name, '📍', :now)"), {"name": l_name, "now": now})
+
+        fields = []
+        params = {"id": item_id, "updated_at": now, "user": item.updated_by}
+
+        mapping = {
+            "name": item.name,
+            "category": item.category,
+            "brand": item.brand,
+            "preferred_brand": item.preferred_brand,
+            "brand_reason": item.brand_reason,
+            "quantity": item.quantity,
+            "unit": item.unit,
+            "status": item.status,
+            "min_threshold": item.min_threshold,
+            "storage_location": item.storage_location,
+            "last_bought_price": item.last_bought_price,
+            "last_bought_store": item.last_bought_store,
+        }
+        for k, v in mapping.items():
+            if v is not None:
+                fields.append(f"{k} = :{k}")
+                params[k] = v
+
+        fields.append("updated_by = :user")
+        fields.append("updated_at = :updated_at")
+
+        query = f"UPDATE inventory SET {', '.join(fields)} WHERE id = :id"
+        conn.execute(text(query), params)
+
+        # Sync shopping list if name or preferred_brand or category or unit updated
+        shop_updates = []
+        shop_params = {"inv_id": item_id}
+        if item.name:
+            shop_updates.append("item_name = :s_name")
+            shop_params["s_name"] = item.name
+        if item.preferred_brand is not None:
+            shop_updates.append("preferred_brand = :s_pref")
+            shop_params["s_pref"] = item.preferred_brand
+        if item.unit:
+            shop_updates.append("unit = :s_unit")
+            shop_params["s_unit"] = item.unit
+        if item.category:
+            shop_updates.append("category = :s_cat")
+            shop_params["s_cat"] = item.category
+        if shop_updates:
+            conn.execute(text(f"UPDATE shopping_list SET {', '.join(shop_updates)} WHERE inventory_id = :inv_id AND is_bought = 0"), shop_params)
+
+        log_activity(conn, item.updated_by, "inventory_update", f"{item.updated_by} updated '{item.name or curr['name']}'.")
+
     return {"success": True}
 
 @app.post("/api/inventory/{item_id}/consume")
@@ -356,13 +456,13 @@ def star_brand(item_id: int, req: StarBrandRequest):
     return {"success": True, "action": "starred"}
 
 @app.delete("/api/inventory/{item_id}")
-def delete_inventory_item(item_id: int):
+def delete_inventory_item(item_id: int, user_name: str = Query("Vipin")):
     with engine.begin() as conn:
         item = conn.execute(text("SELECT name FROM inventory WHERE id = :id"), {"id": item_id}).fetchone()
         if item:
             conn.execute(text("DELETE FROM inventory WHERE id = :id"), {"id": item_id})
-            conn.execute(text("DELETE FROM shopping_list WHERE inventory_id = :id"), {"id": item_id})
-            log_activity(conn, "User", "inventory_delete", f"Removed '{item[0]}' from pantry.")
+            conn.execute(text("DELETE FROM shopping_list WHERE inventory_id = :id OR LOWER(item_name) = LOWER(:name)"), {"id": item_id, "name": item[0]})
+            log_activity(conn, user_name, "inventory_delete", f"{user_name} deleted '{item[0]}' from pantry.")
     return {"success": True}
 
 # ----------------- Shopping List Endpoints -----------------

@@ -427,20 +427,26 @@
             <label class="block text-slate-600 mb-1">Unit</label>
             <select id="add-unit" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
               <option value="kg">kg</option>
-              <option value="L">L</option>
               <option value="g">g</option>
+              <option value="L">L</option>
               <option value="ml">ml</option>
               <option value="pcs">pcs</option>
               <option value="pack">pack</option>
+              <option value="bottle">bottle</option>
+              <option value="box">box</option>
+              <option value="roll">roll</option>
+              <option value="meter">meter</option>
+              <option value="bundle">bundle</option>
+              <option value="strip">strip</option>
             </select>
           </div>
           <div>
-            <label class="block text-slate-600 mb-1">Location</label>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-slate-600">Location</label>
+              <button type="button" onclick="openAddLocationModal()" class="text-brand-600 hover:underline text-[11px] font-bold">+ New</button>
+            </div>
             <select id="add-location" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
-              <option value="Kitchen Pantry">Kitchen Pantry</option>
-              <option value="Fridge">Fridge</option>
-              <option value="Study / Desk">Study / Desk</option>
-              <option value="Store Room">Store Room</option>
+              <!-- Populated dynamically via JS -->
             </select>
           </div>
         </div>
@@ -467,6 +473,163 @@
       <div class="pt-2 flex justify-end space-x-2">
         <button onclick="closeAddItemModal()" class="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50 transition">Cancel</button>
         <button onclick="submitNewItem()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-md shadow-brand-600/20 transition">Save to Pantry</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: EDIT GROCERY ITEM ================= -->
+  <div id="modal-edit-item" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900 flex items-center space-x-1.5">
+          <i data-lucide="edit-3" class="w-4 h-4 text-brand-600"></i>
+          <span>Edit Item Details</span>
+        </h3>
+        <button onclick="closeEditModal()" class="text-slate-400 hover:text-slate-600 p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <input type="hidden" id="edit-id" />
+
+      <div class="space-y-3 text-xs font-semibold">
+        <!-- Name -->
+        <div>
+          <label class="block text-slate-600 mb-1">Product Name</label>
+          <input type="text" id="edit-name" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold" />
+        </div>
+
+        <!-- Category -->
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-slate-600">Category</label>
+            <button type="button" onclick="openAddCategoryModal()" class="text-brand-600 hover:underline text-[11px] font-bold">
+              + New Category
+            </button>
+          </div>
+          <select id="edit-category" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+            <!-- Populated dynamically via JS -->
+          </select>
+        </div>
+
+        <!-- Brand & Preferred Brand -->
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Brand Name</label>
+            <input type="text" id="edit-brand" placeholder="e.g. Fortune" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Preferred Brand ⭐</label>
+            <input type="text" id="edit-preferred-brand" placeholder="e.g. Fortune Kachi Ghani" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-slate-600 mb-1">Brand Reason / Note</label>
+          <input type="text" id="edit-brand-reason" placeholder="e.g. Wife prefers taste / good quality" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+        </div>
+
+        <!-- Quantity, Unit, Min Threshold -->
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Quantity</label>
+            <input type="number" step="0.1" id="edit-qty" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Measuring Unit</label>
+            <select id="edit-unit" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+              <option value="kg">kg (Kilogram)</option>
+              <option value="g">g (Gram)</option>
+              <option value="L">L (Liter)</option>
+              <option value="ml">ml (Milliliter)</option>
+              <option value="pcs">pcs (Pieces)</option>
+              <option value="pack">pack (Packet)</option>
+              <option value="bottle">bottle</option>
+              <option value="box">box</option>
+              <option value="roll">roll</option>
+              <option value="meter">meter</option>
+              <option value="bundle">bundle</option>
+              <option value="strip">strip</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Low Alert At</label>
+            <input type="number" step="0.1" id="edit-min-threshold" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+        </div>
+
+        <!-- Storage Location -->
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-slate-600">Storage Location</label>
+            <button type="button" onclick="openAddLocationModal()" class="text-brand-600 hover:underline text-[11px] font-bold">
+              + New Location
+            </button>
+          </div>
+          <select id="edit-location" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+            <!-- Populated dynamically via JS -->
+          </select>
+        </div>
+
+        <!-- Status -->
+        <div>
+          <label class="block text-slate-600 mb-1">Stock Status</label>
+          <div class="grid grid-cols-3 gap-2">
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/50">
+              <input type="radio" name="edit-status" value="in_stock" class="text-brand-600" />
+              <span>🟢 In Stock</span>
+            </label>
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-50/50">
+              <input type="radio" name="edit-status" value="low" class="text-amber-600" />
+              <span>🟡 Low</span>
+            </label>
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer has-[:checked]:border-rose-500 has-[:checked]:bg-rose-50/50">
+              <input type="radio" name="edit-status" value="out_of_stock" class="text-rose-600" />
+              <span>🔴 Empty</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
+        <button type="button" onclick="deleteInventoryItemFromModal()" class="px-3 py-2 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-bold transition flex items-center space-x-1">
+          <i data-lucide="trash-2" class="w-4 h-4"></i>
+          <span>Delete Item</span>
+        </button>
+        <div class="flex space-x-2">
+          <button type="button" onclick="closeEditModal()" class="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50 transition">Cancel</button>
+          <button type="button" onclick="submitEditItem()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-md shadow-brand-600/20 transition">Save Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: ADD CUSTOM LOCATION ================= -->
+  <div id="modal-add-location" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900 flex items-center space-x-1.5">
+          <span>📍 Add New Location</span>
+        </h3>
+        <button onclick="closeAddLocationModal()" class="text-slate-400 hover:text-slate-600 p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="space-y-3 text-xs font-semibold">
+        <div>
+          <label class="block text-slate-600 mb-1">Location Name</label>
+          <input type="text" id="new-loc-name" placeholder="e.g. Balcony Shelf, Medicine Box, Car Trunk..." class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Emoji Icon</label>
+          <input type="text" id="new-loc-icon" value="📍" placeholder="e.g. 📍, 🪴, 💊, 🚗, 🪔" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+      </div>
+
+      <div class="pt-2 flex justify-end space-x-2">
+        <button onclick="closeAddLocationModal()" class="px-3 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+        <button onclick="submitNewLocation()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition">Add Location</button>
       </div>
     </div>
   </div>
@@ -653,11 +816,13 @@
     let inventoryData = [];
     let shoppingData = [];
     let categoriesList = [];
+    let locationsList = [];
     let parsedBillDraft = null;
 
     document.addEventListener("DOMContentLoaded", () => {
       lucide.createIcons();
       loadCategories();
+      loadLocations();
       loadInventory();
       loadShoppingList();
       loadEmptyAndLowItems();
@@ -763,11 +928,13 @@
     }
 
     function populateCategoryDropdown() {
-      const sel = document.getElementById("add-category");
-      if (!sel) return;
-      sel.innerHTML = categoriesList.map(c => 
+      const optionsHtml = categoriesList.map(c => 
         `<option value="${escapeQuotes(c.name)}">${c.icon} ${c.name}</option>`
       ).join("");
+      const addSel = document.getElementById("add-category");
+      const editSel = document.getElementById("edit-category");
+      if (addSel) addSel.innerHTML = optionsHtml;
+      if (editSel) editSel.innerHTML = optionsHtml;
     }
 
     function openAddCategoryModal() {
@@ -792,11 +959,68 @@
         if (res.ok) {
           closeAddCategoryModal();
           await loadCategories();
-          // Select it in dropdown
-          document.getElementById("add-category").value = name;
+          const addSel = document.getElementById("add-category");
+          const editSel = document.getElementById("edit-category");
+          if (addSel) addSel.value = name;
+          if (editSel) editSel.value = name;
         }
       } catch (err) {
         alert("Error creating category: " + err);
+      }
+    }
+
+    // ----------------- DYNAMIC STORAGE LOCATIONS -----------------
+    async function loadLocations() {
+      try {
+        const res = await fetch('/api/locations');
+        locationsList = await res.json();
+        populateLocationDropdown();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function populateLocationDropdown() {
+      const optionsHtml = locationsList.map(l => 
+        `<option value="${escapeQuotes(l.name)}">${l.icon} ${l.name}</option>`
+      ).join("");
+      const addLoc = document.getElementById("add-location");
+      const editLoc = document.getElementById("edit-location");
+      if (addLoc) addLoc.innerHTML = optionsHtml;
+      if (editLoc) editLoc.innerHTML = optionsHtml;
+    }
+
+    function openAddLocationModal() {
+      document.getElementById("new-loc-name").value = "";
+      document.getElementById("new-loc-icon").value = "📍";
+      document.getElementById("modal-add-location").classList.remove("hidden");
+    }
+
+    function closeAddLocationModal() {
+      document.getElementById("modal-add-location").classList.add("hidden");
+    }
+
+    async function submitNewLocation() {
+      const name = document.getElementById("new-loc-name").value.trim();
+      const icon = document.getElementById("new-loc-icon").value.trim() || "📍";
+      if (!name) return alert("Please enter a location name");
+
+      try {
+        const res = await fetch("/api/locations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: name, icon: icon })
+        });
+        if (res.ok) {
+          closeAddLocationModal();
+          await loadLocations();
+          const addLoc = document.getElementById("add-location");
+          const editLoc = document.getElementById("edit-location");
+          if (addLoc) addLoc.value = name;
+          if (editLoc) editLoc.value = name;
+        }
+      } catch (err) {
+        alert("Error creating location: " + err);
       }
     }
 
@@ -862,22 +1086,40 @@
           <div class="bg-white rounded-2xl border ${isStarred ? 'border-amber-200/80 shadow-xs' : 'border-slate-200'} p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between space-y-3">
             <div>
               <div class="flex items-start justify-between gap-2">
-                <div>
-                  <h3 class="font-bold text-slate-900 text-sm leading-snug">${item.name}</h3>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center justify-between">
+                    <h3 class="font-bold text-slate-900 text-sm leading-snug truncate" title="${item.name}">${item.name}</h3>
+                    <div class="flex items-center space-x-1 ml-2 shrink-0">
+                      <button onclick="openEditModal(${item.id})" title="Edit Item" class="p-1 text-slate-400 hover:text-brand-600 rounded-lg hover:bg-slate-100 transition">
+                        <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                      </button>
+                      <button onclick="deleteInventoryItem(${item.id}, '${escapeQuotes(item.name)}')" title="Delete Item" class="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                      </button>
+                    </div>
+                  </div>
                   <div class="mt-1">${starBrand}</div>
                 </div>
-                ${statusBadge}
+                <div class="shrink-0">${statusBadge}</div>
               </div>
 
               <!-- Qty & Location with Category Tag -->
-              <div class="mt-3 flex items-center justify-between text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <div>
-                  <span class="text-slate-400">Stock:</span>
-                  <span class="font-extrabold text-slate-900 text-sm">${item.quantity} ${item.unit}</span>
+              <div class="mt-3 space-y-1.5 text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <span class="text-slate-400 text-[11px]">Stock:</span>
+                    <span class="font-extrabold text-slate-900 text-sm ml-1">${item.quantity} ${item.unit}</span>
+                  </div>
+                  <div class="text-right">
+                    <span class="font-semibold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200 text-[11px]">${item.category}</span>
+                  </div>
                 </div>
-                <div class="text-right">
-                  <span class="text-slate-400">Category:</span>
-                  <span class="font-semibold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200 text-[11px]">${item.category}</span>
+                <div class="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/50">
+                  <span class="text-slate-500 flex items-center space-x-1">
+                    <span>📍</span>
+                    <span class="font-medium text-slate-700">${item.storage_location || 'Kitchen Pantry'}</span>
+                  </span>
+                  ${item.min_threshold ? `<span class="text-slate-400 text-[10px]">Alert below: ${item.min_threshold} ${item.unit}</span>` : ''}
                 </div>
               </div>
 
@@ -1391,6 +1633,124 @@
       } catch (e) {
         alert(e);
       }
+    }
+
+    // ----------------- EDIT & DELETE INVENTORY ITEM -----------------
+    function openEditModal(id) {
+      const item = inventoryData.find(x => x.id === id);
+      if (!item) return;
+
+      populateCategoryDropdown();
+      populateLocationDropdown();
+
+      document.getElementById("edit-id").value = item.id;
+      document.getElementById("edit-name").value = item.name || "";
+      document.getElementById("edit-category").value = item.category || "";
+      document.getElementById("edit-brand").value = item.brand || "";
+      document.getElementById("edit-preferred-brand").value = item.preferred_brand || "";
+      document.getElementById("edit-brand-reason").value = item.brand_reason || "";
+      document.getElementById("edit-qty").value = item.quantity != null ? item.quantity : 1.0;
+      document.getElementById("edit-unit").value = item.unit || "kg";
+      document.getElementById("edit-min-threshold").value = item.min_threshold != null ? item.min_threshold : 1.0;
+      document.getElementById("edit-location").value = item.storage_location || "Kitchen Pantry";
+
+      const statusVal = item.status || "in_stock";
+      const radios = document.getElementsByName("edit-status");
+      for (let r of radios) {
+        r.checked = (r.value === statusVal);
+      }
+
+      document.getElementById("modal-edit-item").classList.remove("hidden");
+      lucide.createIcons();
+    }
+
+    function closeEditModal() {
+      document.getElementById("modal-edit-item").classList.add("hidden");
+    }
+
+    async function submitEditItem() {
+      const id = document.getElementById("edit-id").value;
+      if (!id) return;
+
+      const name = document.getElementById("edit-name").value.trim();
+      if (!name) return alert("Please enter item name");
+
+      const category = document.getElementById("edit-category").value;
+      const brand = document.getElementById("edit-brand").value.trim();
+      const preferredBrand = document.getElementById("edit-preferred-brand").value.trim();
+      const brandReason = document.getElementById("edit-brand-reason").value.trim();
+      const quantity = parseFloat(document.getElementById("edit-qty").value) || 0;
+      const unit = document.getElementById("edit-unit").value;
+      const minThreshold = parseFloat(document.getElementById("edit-min-threshold").value) || 1.0;
+      const location = document.getElementById("edit-location").value;
+
+      let status = "in_stock";
+      const radios = document.getElementsByName("edit-status");
+      for (let r of radios) {
+        if (r.checked) status = r.value;
+      }
+
+      const payload = {
+        name: name,
+        category: category,
+        brand: brand,
+        preferred_brand: preferredBrand,
+        brand_reason: brandReason,
+        quantity: quantity,
+        unit: unit,
+        min_threshold: minThreshold,
+        storage_location: location,
+        status: status,
+        updated_by: currentUser
+      };
+
+      try {
+        const res = await fetch(`/api/inventory/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          closeEditModal();
+          await loadCategories();
+          await loadLocations();
+          loadInventory();
+          loadShoppingList();
+          loadEmptyAndLowItems();
+        } else {
+          const err = await res.json();
+          alert("Failed to update item: " + (err.detail || JSON.stringify(err)));
+        }
+      } catch (e) {
+        alert("Error updating item: " + e);
+      }
+    }
+
+    async function deleteInventoryItem(id, name) {
+      if (!confirm(`Are you sure you want to permanently delete '${name}' from your pantry?`)) return;
+
+      try {
+        const res = await fetch(`/api/inventory/${id}?user_name=${encodeURIComponent(currentUser)}`, {
+          method: "DELETE"
+        });
+        if (res.ok) {
+          loadInventory();
+          loadShoppingList();
+          loadEmptyAndLowItems();
+        } else {
+          alert("Failed to delete item.");
+        }
+      } catch (e) {
+        alert("Error deleting item: " + e);
+      }
+    }
+
+    function deleteInventoryItemFromModal() {
+      const id = document.getElementById("edit-id").value;
+      const name = document.getElementById("edit-name").value;
+      if (!id) return;
+      closeEditModal();
+      deleteInventoryItem(id, name);
     }
 
     // Star & Unstar Modal
