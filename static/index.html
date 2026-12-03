@@ -139,7 +139,11 @@
         <div class="relative flex-1 max-w-md">
           <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
           <input type="text" id="pantry-search" oninput="filterInventory()" placeholder="Search atta, dal, stationery, oil..." 
-            class="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition shadow-sm" />
+            class="w-full pl-10 pr-9 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition shadow-sm" />
+          <button type="button" id="btn-clear-pantry-search" onclick="clearPantrySearch()" title="Clear search"
+            class="hidden absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-600 rounded-lg transition">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
         </div>
 
         <div class="flex items-center space-x-2">
@@ -1033,7 +1037,7 @@
 
         const res = await fetch(url);
         inventoryData = await res.json();
-        renderInventory(inventoryData);
+        filterInventory();
         updateStatusCounts();
       } catch (err) {
         console.error(err);
@@ -1184,14 +1188,34 @@
     }
 
     function filterInventory() {
-      const q = document.getElementById("pantry-search").value.toLowerCase();
+      const searchEl = document.getElementById("pantry-search");
+      const clearBtn = document.getElementById("btn-clear-pantry-search");
+      const rawVal = searchEl ? searchEl.value : "";
+      if (clearBtn) {
+        clearBtn.classList.toggle("hidden", rawVal.length === 0);
+      }
+      const q = rawVal.trim().toLowerCase();
+      if (!q) {
+        renderInventory(inventoryData);
+        return;
+      }
       const filtered = inventoryData.filter(item => 
-        item.name.toLowerCase().includes(q) || 
+        (item.name && item.name.toLowerCase().includes(q)) || 
         (item.preferred_brand && item.preferred_brand.toLowerCase().includes(q)) ||
         (item.brand && item.brand.toLowerCase().includes(q)) ||
-        (item.category && item.category.toLowerCase().includes(q))
+        (item.category && item.category.toLowerCase().includes(q)) ||
+        (item.storage_location && item.storage_location.toLowerCase().includes(q))
       );
       renderInventory(filtered);
+    }
+
+    function clearPantrySearch() {
+      const searchEl = document.getElementById("pantry-search");
+      if (searchEl) {
+        searchEl.value = "";
+        searchEl.focus();
+      }
+      filterInventory();
     }
 
     function setCategoryFilter(cat) {
