@@ -1,0 +1,1292 @@
+/**
+ * SmartPantry v2 UI Controller
+ *
+ * Connects the responsive mobile-first UI in index.html to:
+ * - PantryStore (local-first storage & merge)
+ * - DriveSync (BYO Google Drive family sync)
+ * - BillOCR (free offline receipt OCR)
+ * - PantryAnalytics (zero-PII anonymous founder insights)
+ */
+(function () {
+  let currentCategory = "All";
+  let currentStatus = "All";
+  let parsedBillDraft = null;
+  let searchMissTimer = null;
+  let autoSyncTimer = null;
+  let lastLoggedSearchMiss = "";
+  let pendingGoogleUser = null;
+
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function escapeAttr(str) {
+    return String(str == null ? "" : str).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  }
+
+  function refreshIcons() {
+    if (typeof lucide !== "undefined" && lucide.createIcons) {
+      lucide.createIcons();
+    }
+  }
+
+  function updateSyncBadgeUI(state, message) {
+    const btn = document.getElementById("sync-status-btn");
+    const txt = document.getElementById("sync-status-text");
+    if (!btn || !txt) return;
+
+    if (state === "connected") {
+      btn.className = "px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center space-x-1 transition";
+      txt.textContent = "Drive Synced";
+    } else if (state === "syncing") {
+      btn.className = "px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 flex items-center space-x-1 transition";
+      txt.textContent = "Syncing...";
+    } else if (state === "error" || state === "offline") {
+      btn.className = "px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-bold text-rose-800 flex items-center space-x-1 transition";
+      txt.textContent = state === "offline" ? "Offline" : "Sync Retry";
+    } else {
+      btn.className = "px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-bold text-slate-700 flex items-center space-x-1 transition";
+      txt.textContent = "Local Mode";
+    }
+    btn.title = message || txt.textContent;
+  }
+
+  function scheduleBackgroundSync() {
+    clearTimeout(autoSyncTimer);
+    autoSyncTimer = setTimeout(() => {
+      if (typeof DriveSync !== "undefined" && DriveSync.isConfigured() && DriveSync.isSignedIn()) {
+        DriveSync.syncNow({ silent: true }).then((res) => {
+          if (res && res.ok) renderAll();
+        });
+      }
+    }, 1500);
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    refreshIcons();
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+
+    if (typeof DriveSync !== "undefined") {
+      DriveSync.onStatusChange((ev) => updateSyncBadgeUI(ev.state, ev.message));
+      if (!DriveSync.isConfigured()) {
+        updateSyncBadgeUI("local", "Local Mode (Add GOOGLE_CLIENT_ID in config.js for Google Drive Sync)");
+      }
+    }
+
+    const existing = PantryStore.load();
+    if (!existing || !existing.family) {
+      showOnboarding();
+    } else {
+      hideOnboarding();
+      renderAll();
+      if (typeof PantryAnalytics !== "undefined") {
+        PantryAnalytics.flushQueue();
+      }
+    }
+
+    window.addEventListener("online", () => {
+      if (typeof PantryAnalytics !== "undefined") PantryAnalytics.flushQueue();
+      scheduleBackgroundSync();
+    });
+  });
+
+  function showOnboarding() {
+    const el = document.getElementById("screen-onboarding");
+    if (el) el.classList.remove("hidden");
+    const note = document.getElementById("onboard-google-note");
+    if (note && typeof DriveSync !== "undefined" && DriveSync.isConfigured()) {
+      note.innerHTML = "Google Drive Sync is <b>enabled</b>! Tap <b>Sign in with Google</b> to connect your Gmail, or join an existing family via <b>Join Shared Family</b>.";
+    }
+    refreshIcons();
+  }
+
+  function hideOnboarding() {
+    const el = document.getElementById("screen-onboarding");
+    if (el) el.classList.add("hidden");
+  }
+
+  window.handleOnboardingGoogleSignIn = async function () {
+    if (!DriveSync.isConfigured()) {
+      alert("Google Drive Sign-In requires your free GOOGLE_CLIENT_ID in docs/config.js (see MAINTAINER_GUIDE.md). For now, fill the form below to start immediately in Offline/Local Mode!");
+      return;
+    }
+    try {
+      const user = await DriveSync.signInWithGoogle();
+      pendingGoogleUser = user;
+      const nameInput = document.getElementById("reg-name");
+      const emailInput = document.getElementById("reg-email");
+      if (nameInput && !nameInput.value && user.name) nameInput.value = user.name;
+      if (emailInput && user.email) emailInput.value = user.email;
+
+      // Check if this Google user already has a SmartPantry_Family.json in Drive
+      const existingFile = await DriveSync.findOrCreateFamilyFile();
+      if (existingFile && existingFile.remoteData && existingFile.remoteData.family) {
+        PantryStore.joinSharedFamily(existingFile.remoteData, user);
+        hideOnboarding();
+        renderAll();
+        alert(`Welcome back! Loaded '${existingFile.remoteData.family.name}' from your Google Drive.`);
+      } else {
+        alert(`Connected as ${user.email}! Please complete the short Family profile below to finish.`);
+      }
+    } catch (err) {
+      alert("Google Sign-In note: " + err.message);
+    }
+  };
+
+  window.handleOnboardingJoinFamily = async function () {
+    if (!DriveSync.isConfigured()) {
+      alert("Joining a family across phones requires GOOGLE_CLIENT_ID and GOOGLE_API_KEY in docs/config.js (see MAINTAINER_GUIDE.md).");
+      return;
+    }
+    try {
+      if (!DriveSync.isSignedIn()) {
+        await DriveSync.signInWithGoogle();
+      }
+      await DriveSync.openSharedFilePicker();
+      hideOnboarding();
+      renderAll();
+      alert("Joined shared family pantry via Google Drive!");
+    } catch (err) {
+      if (!String(err.message).includes("cancelled")) {
+        alert("Could not join shared family: " + err.message);
+      }
+    }
+  };
+
+  window.submitFamilyRegistration = async function (event) {
+    event.preventDefault();
+    const familyName = document.getElementById("reg-family-name").value.trim();
+    const name = document.getElementById("reg-name").value.trim();
+    const mobile = document.getElementById("reg-mobile").value.trim();
+    const gender = document.getElementById("reg-gender").value;
+    const age = document.getElementById("reg-age").value;
+    const email = document.getElementById("reg-email").value.trim();
+    const city = document.getElementById("reg-city").value.trim();
+    const state = document.getElementById("reg-state").value.trim();
+    const pincode = document.getElementById("reg-pincode").value.trim();
+    const householdSize = document.getElementById("reg-household-size").value;
+    const dietType = document.getElementById("reg-diet").value;
+    const consentTerms = document.getElementById("reg-consent-terms").checked;
+    const consentInsights = document.getElementById("reg-consent-insights").checked;
+
+    if (!consentTerms) {
+      alert("Please accept the Terms & Privacy Policy to continue.");
+      return;
+    }
+
+    const { data } = PantryStore.createFamilyAccount({
+      family_name: familyName,
+      name: name,
+      mobile: mobile,
+      gender: gender,
+      age: age,
+      email: email || (pendingGoogleUser ? pendingGoogleUser.email : ""),
+      city: city,
+      state: state,
+      pincode: pincode,
+      household_size: householdSize,
+      diet_type: dietType,
+      share_anonymous_insights: consentInsights,
+      login_mode: pendingGoogleUser ? "google" : "local"
+    });
+
+    if (consentInsights && typeof PantryAnalytics !== "undefined") {
+      PantryAnalytics.track("family_registered", {
+        city: data.family.city,
+        state: data.family.state,
+        pincode: data.family.pincode,
+        household_size: data.family.household_size,
+        diet_type: data.family.diet_type
+      });
+    }
+
+    hideOnboarding();
+    renderAll();
+
+    if (DriveSync.isConfigured() && DriveSync.isSignedIn()) {
+      await DriveSync.findOrCreateFamilyFile();
+    }
+  };
+
+  function renderAll() {
+    const data = PantryStore.load();
+    if (!data || !data.family) return;
+
+    const member = PantryStore.getCurrentMember();
+    document.getElementById("header-family-name").textContent = data.family.name || "Family Pantry";
+    document.getElementById("header-member-name").textContent = member ? member.name : "Member";
+    const adminBadge = document.getElementById("header-admin-badge");
+    if (adminBadge) adminBadge.classList.toggle("hidden", !PantryStore.isAdmin());
+
+    renderCategoryChips();
+    populateDropdowns();
+    filterInventory();
+    updateStatusCounts();
+    renderShoppingList();
+    renderEmptyAndLowPicker();
+    renderPriceRadar();
+    renderFamilySection();
+    renderActivityLog();
+    refreshIcons();
+  }
+
+  window.switchTab = function (tabId) {
+    document.querySelectorAll(".tab-view").forEach((el) => el.classList.add("hidden"));
+    const target = document.getElementById(`view-${tabId}`);
+    if (target) target.classList.remove("hidden");
+
+    ["pantry", "shopping", "scanner", "radar", "family"].forEach((t) => {
+      const btnD = document.getElementById(`nav-d-${t}`);
+      const btnM = document.getElementById(`nav-m-${t}`);
+      if (btnD) {
+        btnD.className = t === tabId
+          ? "flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 bg-white text-brand-700 shadow-sm"
+          : "flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 text-slate-600 hover:text-slate-900";
+      }
+      if (btnM) {
+        if (t === tabId) {
+          btnM.classList.replace("text-slate-400", "text-brand-600");
+          btnM.classList.add("font-bold");
+        } else {
+          btnM.classList.replace("text-brand-600", "text-slate-400");
+          btnM.classList.remove("font-bold");
+        }
+      }
+    });
+
+    if (tabId === "pantry") {
+      filterInventory();
+      updateStatusCounts();
+    } else if (tabId === "shopping") {
+      renderShoppingList();
+      renderEmptyAndLowPicker();
+    } else if (tabId === "radar") {
+      renderPriceRadar();
+    } else if (tabId === "family") {
+      renderFamilySection();
+      renderActivityLog();
+    }
+    refreshIcons();
+  };
+
+  window.triggerSyncNow = async function () {
+    const res = await DriveSync.syncNow({ silent: false });
+    if (res && res.ok) {
+      renderAll();
+    } else if (res && res.status === "auth_required") {
+      await handleConnectDriveClick();
+    } else if (res && res.status === "unconfigured") {
+      alert("Currently running in Local Mode (100% functional on this device). Add your free GOOGLE_CLIENT_ID in docs/config.js anytime to enable multi-phone Google Drive Sync!");
+    }
+  };
+
+  // ----------------- CATEGORIES & LOCATIONS -----------------
+  function renderCategoryChips() {
+    const data = PantryStore.load();
+    const container = document.getElementById("category-chips-container");
+    if (!container || !data) return;
+
+    let html = `
+      <button onclick="setCategoryFilter('All')" class="px-3.5 py-1.5 rounded-full transition ${currentCategory === "All" ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 hover:bg-slate-100 border-slate-200"} border whitespace-nowrap">
+        All Items
+      </button>
+    `;
+
+    (data.categories || []).forEach((c) => {
+      const active = currentCategory === c.name;
+      html += `
+        <button onclick="setCategoryFilter('${escapeAttr(c.name)}')" class="px-3.5 py-1.5 rounded-full transition ${active ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 hover:bg-slate-100 border-slate-200"} border whitespace-nowrap">
+          <span>${escapeHtml(c.icon)}</span> <span>${escapeHtml(c.name)}</span>
+        </button>
+      `;
+    });
+
+    html += `
+      <button onclick="openAddCategoryModal()" class="px-3.5 py-1.5 rounded-full transition bg-brand-50 text-brand-700 hover:bg-brand-100 border border-brand-200 font-bold whitespace-nowrap flex items-center space-x-1">
+        <i data-lucide="plus" class="w-3.5 h-3.5"></i><span>New Category</span>
+      </button>
+    `;
+    container.innerHTML = html;
+    refreshIcons();
+  }
+
+  function populateDropdowns() {
+    const data = PantryStore.load();
+    if (!data) return;
+    const catHtml = (data.categories || []).map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.icon)} ${escapeHtml(c.name)}</option>`).join("");
+    const locHtml = (data.locations || []).map((l) => `<option value="${escapeHtml(l.name)}">${escapeHtml(l.icon)} ${escapeHtml(l.name)}</option>`).join("");
+
+    ["add-category", "edit-category"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = catHtml;
+    });
+    ["add-location", "edit-location"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = locHtml;
+    });
+  }
+
+  window.setCategoryFilter = function (cat) {
+    currentCategory = cat;
+    renderCategoryChips();
+    filterInventory();
+  };
+
+  window.setStatusFilter = function (status) {
+    currentStatus = status;
+    const map = { all: "All", low: "low", out: "out_of_stock", in: "in_stock" };
+    Object.keys(map).forEach((suffix) => {
+      const tab = document.getElementById(`status-tab-${suffix}`);
+      if (!tab) return;
+      tab.className = map[suffix] === status
+        ? "text-brand-600 border-b-2 border-brand-600 pb-2 font-extrabold"
+        : "hover:text-slate-900 pb-2";
+    });
+    filterInventory();
+  };
+
+  // ----------------- SEARCH & INVENTORY GRID -----------------
+  window.onSearchInput = function () {
+    filterInventory();
+    const raw = (document.getElementById("pantry-search").value || "").trim();
+    clearTimeout(searchMissTimer);
+    if (raw.length >= 3) {
+      searchMissTimer = setTimeout(() => {
+        const grid = document.getElementById("inventory-grid");
+        if (grid && grid.children.length === 0 && raw.toLowerCase() !== lastLoggedSearchMiss) {
+          lastLoggedSearchMiss = raw.toLowerCase();
+          PantryAnalytics.track("search_miss", { search_term: raw });
+        }
+      }, 1200);
+    }
+  };
+
+  window.clearPantrySearch = function () {
+    const searchEl = document.getElementById("pantry-search");
+    if (searchEl) {
+      searchEl.value = "";
+      searchEl.focus();
+    }
+    filterInventory();
+  };
+
+  function filterInventory() {
+    const data = PantryStore.load();
+    if (!data) return;
+    const searchEl = document.getElementById("pantry-search");
+    const clearBtn = document.getElementById("btn-clear-pantry-search");
+    const rawVal = searchEl ? searchEl.value : "";
+    if (clearBtn) clearBtn.classList.toggle("hidden", rawVal.length === 0);
+
+    const q = rawVal.trim().toLowerCase();
+    const list = (data.inventory || []).filter((item) => {
+      if (currentCategory !== "All" && item.category !== currentCategory) return false;
+      if (currentStatus !== "All" && item.status !== currentStatus) return false;
+      if (!q) return true;
+      return (
+        (item.name && item.name.toLowerCase().includes(q)) ||
+        (item.preferred_brand && item.preferred_brand.toLowerCase().includes(q)) ||
+        (item.brand && item.brand.toLowerCase().includes(q)) ||
+        (item.category && item.category.toLowerCase().includes(q)) ||
+        (item.storage_location && item.storage_location.toLowerCase().includes(q))
+      );
+    });
+
+    renderInventoryGrid(list);
+  }
+
+  function renderInventoryGrid(items) {
+    const container = document.getElementById("inventory-grid");
+    const emptyMsg = document.getElementById("inventory-empty");
+    if (!container) return;
+
+    if (!items || items.length === 0) {
+      container.innerHTML = "";
+      if (emptyMsg) emptyMsg.classList.remove("hidden");
+      return;
+    }
+    if (emptyMsg) emptyMsg.classList.add("hidden");
+
+    const data = PantryStore.load();
+    const prices = (data && data.price_history) || [];
+
+    container.innerHTML = items.map((item) => {
+      const isLow = item.status === "low";
+      const isOut = item.status === "out_of_stock";
+      const statusBadge = isOut
+        ? `<span class="bg-rose-100 text-rose-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🔴 Empty</span>`
+        : isLow
+          ? `<span class="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🟡 Low Stock</span>`
+          : `<span class="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🟢 In Stock</span>`;
+
+      const isStarred = Boolean(item.preferred_brand && item.preferred_brand.trim());
+      const safeId = escapeAttr(item.id);
+
+      const starBrand = isStarred
+        ? `<button type="button" onclick="openStarModal('${safeId}')" class="inline-flex items-center space-x-1 bg-amber-50 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-lg text-[11px] font-bold hover:bg-amber-100 transition text-left">
+            <span>⭐ ${escapeHtml(item.preferred_brand)}</span>
+            ${item.brand_reason ? `<span class="text-amber-700 font-normal">(${escapeHtml(item.brand_reason)})</span>` : ""}
+          </button>`
+        : `<button type="button" onclick="openStarModal('${safeId}')" class="inline-flex items-center space-x-1 text-slate-400 hover:text-amber-600 text-[11px] font-semibold">
+            <i data-lucide="star" class="w-3.5 h-3.5"></i><span>Star Preferred Brand</span>
+          </button>`;
+
+      const matchedPrices = prices
+        .filter((p) => p.item_name && p.item_name.toLowerCase().includes((item.name || "").toLowerCase()))
+        .sort((a, b) => (Number(a.unit_price) || 999999) - (Number(b.unit_price) || 999999));
+
+      const cheapestTip = matchedPrices.length > 0 && matchedPrices[0].price_paid > 0
+        ? `<div class="text-[11px] text-slate-500 flex items-center space-x-1 mt-1">
+            <i data-lucide="tag" class="w-3 h-3 text-brand-600"></i>
+            <span>Lowest: <b>₹${escapeHtml(matchedPrices[0].price_paid)}</b> @ ${escapeHtml(matchedPrices[0].store_name)}</span>
+          </div>`
+        : "";
+
+      return `
+        <div class="bg-white rounded-2xl border ${isStarred ? "border-amber-200/80" : "border-slate-200"} p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between space-y-3">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between">
+                  <h3 class="font-bold text-slate-900 text-sm leading-snug truncate" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</h3>
+                  <div class="flex items-center space-x-1 ml-2 shrink-0">
+                    <button type="button" onclick="openEditModal('${safeId}')" title="Edit Item" class="p-1 text-slate-400 hover:text-brand-600 rounded-lg hover:bg-slate-100 transition">
+                      <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <button type="button" onclick="deleteInventoryItem('${safeId}')" title="Delete Item" class="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition">
+                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                </div>
+                <div class="mt-1">${starBrand}</div>
+              </div>
+              <div class="shrink-0">${statusBadge}</div>
+            </div>
+
+            <div class="mt-3 space-y-1.5 text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+              <div class="flex items-center justify-between">
+                <div>
+                  <span class="text-slate-400 text-[11px]">Stock:</span>
+                  <span class="font-extrabold text-slate-900 text-sm ml-1">${escapeHtml(item.quantity)} ${escapeHtml(item.unit)}</span>
+                </div>
+                <div class="text-right">
+                  <span class="font-semibold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200 text-[11px]">${escapeHtml(item.category)}</span>
+                </div>
+              </div>
+              <div class="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/50">
+                <span class="text-slate-500 flex items-center space-x-1">
+                  <span>📍</span>
+                  <span class="font-medium text-slate-700">${escapeHtml(item.storage_location || "Kitchen Pantry")}</span>
+                </span>
+                ${item.min_threshold ? `<span class="text-slate-400 text-[10px]">Alert below: ${escapeHtml(item.min_threshold)} ${escapeHtml(item.unit)}</span>` : ""}
+              </div>
+            </div>
+
+            ${cheapestTip}
+          </div>
+
+          <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs">
+            <button type="button" onclick="consumeItem('${safeId}', 'decrement', 1)" class="flex-1 py-1.5 px-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold rounded-lg transition">-1</button>
+            <button type="button" onclick="consumeItem('${safeId}', 'increment', 1)" class="flex-1 py-1.5 px-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold rounded-lg transition border border-emerald-200">+1</button>
+            <button type="button" onclick="consumeItem('${safeId}', 'mark_low')" class="flex-1 py-1.5 px-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold rounded-lg transition">Low</button>
+            <button type="button" onclick="consumeItem('${safeId}', 'mark_out')" class="flex-1 py-1.5 px-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg transition">Empty</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    refreshIcons();
+  }
+
+  function updateStatusCounts() {
+    const data = PantryStore.load();
+    const all = (data && data.inventory) || [];
+    document.getElementById("count-all").textContent = all.length;
+    document.getElementById("count-in").textContent = all.filter((x) => x.status === "in_stock").length;
+    document.getElementById("count-low").textContent = all.filter((x) => x.status === "low").length;
+    document.getElementById("count-out").textContent = all.filter((x) => x.status === "out_of_stock").length;
+  }
+
+  window.consumeItem = function (id, action, amount) {
+    try {
+      PantryStore.consumeItem(id, action, amount);
+      filterInventory();
+      updateStatusCounts();
+      renderShoppingList();
+      renderEmptyAndLowPicker();
+      scheduleBackgroundSync();
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+
+  window.deleteInventoryItem = function (id) {
+    const data = PantryStore.load();
+    const item = data && data.inventory.find((x) => String(x.id) === String(id));
+    if (!item) return;
+    if (!confirm(`Permanently delete '${item.name}' from pantry?`)) return;
+    PantryStore.deleteInventoryItem(id);
+    filterInventory();
+    updateStatusCounts();
+    renderShoppingList();
+    renderEmptyAndLowPicker();
+    scheduleBackgroundSync();
+  };
+
+  window.deleteInventoryItemFromModal = function () {
+    const id = document.getElementById("edit-id").value;
+    closeEditModal();
+    deleteInventoryItem(id);
+  };
+
+  // ----------------- MODALS: ADD / EDIT / CATEGORY / LOCATION / STAR -----------------
+  window.openAddItemModal = function () {
+    populateDropdowns();
+    document.getElementById("add-name").value = "";
+    document.getElementById("add-brand").value = "";
+    document.getElementById("add-preferred-brand").value = "";
+    document.getElementById("add-qty").value = "1";
+    document.getElementById("modal-add-item").classList.remove("hidden");
+  };
+  window.closeAddItemModal = function () {
+    document.getElementById("modal-add-item").classList.add("hidden");
+  };
+
+  window.autoEnrichProduct = function () {
+    const q = document.getElementById("add-name").value.trim();
+    if (!q) return alert("Enter item name first (e.g. Fortune Mustard Oil)");
+    const info = PantryStore.autoEnrichOffline(q);
+    document.getElementById("add-name").value = info.name;
+    if (info.brand) document.getElementById("add-brand").value = info.brand;
+    document.getElementById("add-category").value = info.category;
+    document.getElementById("add-qty").value = info.default_quantity;
+    document.getElementById("add-unit").value = info.default_unit;
+    document.getElementById("add-location").value = info.storage_location;
+  };
+
+  window.submitNewItem = function () {
+    const name = document.getElementById("add-name").value.trim();
+    if (!name) return alert("Please enter item name.");
+    const status = document.querySelector("input[name='add-status']:checked").value;
+    const item = PantryStore.addInventoryItem({
+      name: name,
+      category: document.getElementById("add-category").value,
+      brand: document.getElementById("add-brand").value.trim(),
+      preferred_brand: document.getElementById("add-preferred-brand").value.trim(),
+      quantity: parseFloat(document.getElementById("add-qty").value) || 1,
+      unit: document.getElementById("add-unit").value,
+      storage_location: document.getElementById("add-location").value,
+      status: status
+    });
+
+    if (item.preferred_brand) {
+      PantryAnalytics.track("brand_starred", { item_name: item.name, category: item.category, preferred_brand: item.preferred_brand });
+    }
+    closeAddItemModal();
+    renderAll();
+    scheduleBackgroundSync();
+  };
+
+  window.openEditModal = function (id) {
+    const data = PantryStore.load();
+    const item = data && data.inventory.find((x) => String(x.id) === String(id));
+    if (!item) return;
+
+    populateDropdowns();
+    document.getElementById("edit-id").value = item.id;
+    document.getElementById("edit-name").value = item.name || "";
+    document.getElementById("edit-category").value = item.category || "";
+    document.getElementById("edit-brand").value = item.brand || "";
+    document.getElementById("edit-preferred-brand").value = item.preferred_brand || "";
+    document.getElementById("edit-brand-reason").value = item.brand_reason || "";
+    document.getElementById("edit-qty").value = item.quantity != null ? item.quantity : 1;
+    document.getElementById("edit-unit").value = item.unit || "kg";
+    document.getElementById("edit-min-threshold").value = item.min_threshold != null ? item.min_threshold : 1;
+    document.getElementById("edit-location").value = item.storage_location || "Kitchen Pantry";
+
+    const statusVal = item.status || "in_stock";
+    document.getElementsByName("edit-status").forEach((r) => {
+      r.checked = r.value === statusVal;
+    });
+
+    document.getElementById("modal-edit-item").classList.remove("hidden");
+    refreshIcons();
+  };
+
+  window.closeEditModal = function () {
+    document.getElementById("modal-edit-item").classList.add("hidden");
+  };
+
+  window.submitEditItem = function () {
+    const id = document.getElementById("edit-id").value;
+    const name = document.getElementById("edit-name").value.trim();
+    if (!name) return alert("Please enter item name.");
+    const statusEl = Array.from(document.getElementsByName("edit-status")).find((r) => r.checked);
+
+    PantryStore.updateInventoryItem(id, {
+      name: name,
+      category: document.getElementById("edit-category").value,
+      brand: document.getElementById("edit-brand").value.trim(),
+      preferred_brand: document.getElementById("edit-preferred-brand").value.trim(),
+      brand_reason: document.getElementById("edit-brand-reason").value.trim(),
+      quantity: parseFloat(document.getElementById("edit-qty").value) || 0,
+      unit: document.getElementById("edit-unit").value,
+      min_threshold: parseFloat(document.getElementById("edit-min-threshold").value) || 1,
+      storage_location: document.getElementById("edit-location").value,
+      status: statusEl ? statusEl.value : "in_stock"
+    });
+
+    closeEditModal();
+    renderAll();
+    scheduleBackgroundSync();
+  };
+
+  window.openAddCategoryModal = function () {
+    document.getElementById("new-cat-name").value = "";
+    document.getElementById("new-cat-icon").value = "📦";
+    document.getElementById("modal-add-category").classList.remove("hidden");
+  };
+  window.closeAddCategoryModal = function () {
+    document.getElementById("modal-add-category").classList.add("hidden");
+  };
+  window.submitNewCategory = function () {
+    const name = document.getElementById("new-cat-name").value.trim();
+    const icon = document.getElementById("new-cat-icon").value.trim() || "📦";
+    if (!name) return alert("Please enter category name.");
+    const cat = PantryStore.addCategory(name, icon);
+    PantryAnalytics.track("custom_category_created", { category: cat.name });
+    closeAddCategoryModal();
+    renderCategoryChips();
+    populateDropdowns();
+    ["add-category", "edit-category"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = cat.name;
+    });
+    scheduleBackgroundSync();
+  };
+
+  window.openAddLocationModal = function () {
+    document.getElementById("new-loc-name").value = "";
+    document.getElementById("new-loc-icon").value = "📍";
+    document.getElementById("modal-add-location").classList.remove("hidden");
+  };
+  window.closeAddLocationModal = function () {
+    document.getElementById("modal-add-location").classList.add("hidden");
+  };
+  window.submitNewLocation = function () {
+    const name = document.getElementById("new-loc-name").value.trim();
+    const icon = document.getElementById("new-loc-icon").value.trim() || "📍";
+    if (!name) return alert("Please enter location name.");
+    const loc = PantryStore.addLocation(name, icon);
+    PantryAnalytics.track("custom_location_created", { location: loc.name });
+    closeAddLocationModal();
+    populateDropdowns();
+    ["add-location", "edit-location"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = loc.name;
+    });
+    scheduleBackgroundSync();
+  };
+
+  window.openStarModal = function (id) {
+    const data = PantryStore.load();
+    const item = data && data.inventory.find((x) => String(x.id) === String(id));
+    if (!item) return;
+
+    document.getElementById("star-item-id").value = item.id;
+    document.getElementById("star-item-title").textContent = item.name;
+    document.getElementById("star-brand-input").value = item.preferred_brand || "";
+    document.getElementById("star-reason-input").value = item.brand_reason || "";
+    document.getElementById("btn-unstar").classList.toggle("hidden", !(item.preferred_brand && item.preferred_brand.trim()));
+    document.getElementById("modal-star-brand").classList.remove("hidden");
+  };
+  window.closeStarModal = function () {
+    document.getElementById("modal-star-brand").classList.add("hidden");
+  };
+  window.saveStarBrand = function () {
+    const id = document.getElementById("star-item-id").value;
+    const brand = document.getElementById("star-brand-input").value.trim();
+    const reason = document.getElementById("star-reason-input").value.trim();
+    if (!brand) return alert("Enter preferred brand name or click Remove Star.");
+    const res = PantryStore.starBrand(id, brand, reason);
+    PantryAnalytics.track("brand_starred", {
+      item_name: res.item.name,
+      category: res.item.category,
+      preferred_brand: brand
+    });
+    closeStarModal();
+    renderAll();
+    scheduleBackgroundSync();
+  };
+  window.removeStarBrand = function () {
+    const id = document.getElementById("star-item-id").value;
+    if (!confirm("Remove the Star mark from this item?")) return;
+    PantryStore.unstarBrand(id);
+    closeStarModal();
+    renderAll();
+    scheduleBackgroundSync();
+  };
+
+  // ----------------- SHOPPING LIST -----------------
+  function renderEmptyAndLowPicker() {
+    const items = PantryStore.getEmptyAndLowPickerItems();
+    const list = document.getElementById("empty-low-picker-list");
+    const emptyMsg = document.getElementById("empty-low-empty-msg");
+    const badge = document.getElementById("empty-low-badge");
+    if (!list) return;
+
+    badge.textContent = items.length;
+    if (items.length === 0) {
+      list.innerHTML = "";
+      emptyMsg.classList.remove("hidden");
+      return;
+    }
+    emptyMsg.classList.add("hidden");
+
+    list.innerHTML = items.map((it) => {
+      const isOut = it.status === "out_of_stock";
+      const brandTag = it.preferred_brand ? `⭐ ${it.preferred_brand}` : (it.brand || it.category);
+      return `
+        <div class="bg-white p-2.5 rounded-xl border border-amber-200/70 flex items-center justify-between gap-2">
+          <div>
+            <p class="font-bold text-slate-900 text-xs">${escapeHtml(it.name)}</p>
+            <div class="flex items-center space-x-1.5 text-[10px] text-slate-500 mt-0.5">
+              <span class="font-bold ${isOut ? "text-rose-600" : "text-amber-600"}">${isOut ? "🔴 Empty" : "🟡 Low"}</span>
+              <span>•</span>
+              <span>${escapeHtml(brandTag)}</span>
+            </div>
+          </div>
+          <button type="button" onclick="addFromEmptyLow('${escapeAttr(it.id)}')" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">+ Add</button>
+        </div>
+      `;
+    }).join("");
+  }
+
+  window.addFromEmptyLow = function (invId) {
+    PantryStore.addShoppingFromInventory(invId);
+    renderShoppingList();
+    renderEmptyAndLowPicker();
+    scheduleBackgroundSync();
+  };
+
+  function renderShoppingList() {
+    const items = PantryStore.getShoppingList();
+    const container = document.getElementById("shopping-list-container");
+    const emptyMsg = document.getElementById("shopping-empty");
+    const countLabel = document.getElementById("shopping-pending-count");
+    const bD = document.getElementById("badge-shopping-count");
+    const bM = document.getElementById("badge-shopping-count-mobile");
+
+    if (countLabel) countLabel.textContent = `${items.length} Items`;
+    [bD, bM].forEach((b) => {
+      if (!b) return;
+      if (items.length > 0) {
+        b.classList.remove("hidden");
+        b.textContent = items.length;
+      } else {
+        b.classList.add("hidden");
+      }
+    });
+
+    if (!container) return;
+    if (items.length === 0) {
+      container.innerHTML = "";
+      emptyMsg.classList.remove("hidden");
+      return;
+    }
+    emptyMsg.classList.add("hidden");
+
+    container.innerHTML = items.map((item) => {
+      const safeId = escapeAttr(item.id);
+      const brandBadge = item.preferred_brand
+        ? `<span class="bg-amber-100 text-amber-900 text-[11px] font-bold px-2 py-0.5 rounded-lg border border-amber-200">⭐ ${escapeHtml(item.preferred_brand)}</span>`
+        : "";
+      const dealTip = item.lowest_store && item.lowest_price > 0
+        ? `<span class="text-xs text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md font-semibold border border-brand-200">💡 Lowest: ${escapeHtml(item.lowest_store)} (₹${escapeHtml(item.lowest_price)})</span>`
+        : "";
+      return `
+        <div class="p-3.5 sm:p-4 hover:bg-slate-50 transition flex items-center justify-between gap-3">
+          <div class="flex items-start space-x-3">
+            <button type="button" onclick="toggleBought('${safeId}')" title="Mark bought &amp; restock" class="mt-0.5 w-6 h-6 rounded-lg border-2 border-slate-300 hover:border-brand-500 hover:bg-brand-50 flex items-center justify-center transition text-transparent hover:text-brand-600">
+              <i data-lucide="check" class="w-4 h-4"></i>
+            </button>
+            <div>
+              <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(item.item_name)}</h4>
+              <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                ${brandBadge}${dealTip}
+                <span class="text-[11px] text-slate-400">Added by ${escapeHtml(item.added_by)}</span>
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center space-x-2">
+            <span class="text-xs font-bold text-slate-700 bg-slate-100 px-2 py-1 rounded-lg">${escapeHtml(item.quantity_needed)} ${escapeHtml(item.unit)}</span>
+            <button type="button" onclick="deleteShoppingItem('${safeId}')" class="text-slate-300 hover:text-rose-500 p-1"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    refreshIcons();
+  }
+
+  window.toggleBought = function (id) {
+    PantryStore.toggleShoppingBought(id);
+    renderAll();
+    scheduleBackgroundSync();
+  };
+
+  window.deleteShoppingItem = function (id) {
+    PantryStore.deleteShoppingItem(id);
+    renderShoppingList();
+    renderEmptyAndLowPicker();
+    scheduleBackgroundSync();
+  };
+
+  window.openQuickShopModal = function () {
+    document.getElementById("shop-name-input").value = "";
+    document.getElementById("shop-brand-input").value = "";
+    document.getElementById("shop-qty-input").value = "1";
+    document.getElementById("modal-quick-shop").classList.remove("hidden");
+  };
+  window.closeQuickShopModal = function () {
+    document.getElementById("modal-quick-shop").classList.add("hidden");
+  };
+  window.submitQuickShopItem = function () {
+    const name = document.getElementById("shop-name-input").value.trim();
+    if (!name) return alert("Please enter item name.");
+    PantryStore.addCustomShoppingItem({
+      item_name: name,
+      preferred_brand: document.getElementById("shop-brand-input").value.trim(),
+      quantity_needed: parseFloat(document.getElementById("shop-qty-input").value) || 1,
+      unit: document.getElementById("shop-unit-input").value
+    });
+    closeQuickShopModal();
+    renderShoppingList();
+    scheduleBackgroundSync();
+  };
+
+  // ----------------- BILL SCANNER & EDITABLE PREVIEW -----------------
+  window.triggerFileInput = function () {
+    document.getElementById("bill-file-input").click();
+  };
+
+  window.handleBillUpload = async function (event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    document.getElementById("dropzone").classList.add("hidden");
+    document.getElementById("scan-loading").classList.remove("hidden");
+    document.getElementById("scan-result").classList.add("hidden");
+
+    try {
+      const draft = await BillOCR.scanBillImage(file, (msg) => {
+        document.getElementById("scan-progress-text").textContent = msg;
+      });
+      showBillPreview(draft);
+    } catch (err) {
+      alert("Scan message: " + err.message);
+      document.getElementById("dropzone").classList.remove("hidden");
+    } finally {
+      document.getElementById("scan-loading").classList.add("hidden");
+      event.target.value = "";
+    }
+  };
+
+  window.parsePastedReceipt = function () {
+    const txt = document.getElementById("bill-paste-text").value;
+    if (!txt.trim()) return alert("Paste or type receipt text first.");
+    const draft = BillOCR.parseReceiptText(txt);
+    showBillPreview(draft);
+  };
+
+  function showBillPreview(draft) {
+    parsedBillDraft = draft || { store_name: "Local Store", bill_date: new Date().toISOString().slice(0, 10), total_amount: 0, items: [] };
+    if (!parsedBillDraft.items || parsedBillDraft.items.length === 0) {
+      parsedBillDraft.items = [{ name: "", brand: "", category: "Grains & Dals", quantity: 1, unit: "kg", price_paid: 0 }];
+    }
+    document.getElementById("res-store").value = parsedBillDraft.store_name || "Local Store";
+    document.getElementById("res-date").value = parsedBillDraft.bill_date || new Date().toISOString().slice(0, 10);
+    document.getElementById("res-total").value = parsedBillDraft.total_amount || 0;
+    renderBillDraftRows();
+    document.getElementById("dropzone").classList.add("hidden");
+    document.getElementById("scan-result").classList.remove("hidden");
+  }
+
+  function renderBillDraftRows() {
+    const list = document.getElementById("res-items-list");
+    const items = (parsedBillDraft && parsedBillDraft.items) || [];
+    document.getElementById("res-items-count").textContent = items.length;
+
+    list.innerHTML = items.map((it, idx) => `
+      <div class="grid grid-cols-12 gap-1.5 items-center bg-slate-50 p-2 rounded-xl text-xs">
+        <input type="text" value="${escapeHtml(it.name)}" onchange="updateBillRowField(${idx}, 'name', this.value)" placeholder="Item name" class="col-span-5 px-2 py-1.5 border border-slate-200 rounded-lg bg-white font-semibold" />
+        <input type="number" step="0.1" value="${escapeHtml(it.quantity)}" onchange="updateBillRowField(${idx}, 'quantity', this.value)" class="col-span-2 px-2 py-1.5 border border-slate-200 rounded-lg bg-white text-center" />
+        <input type="text" value="${escapeHtml(it.unit)}" onchange="updateBillRowField(${idx}, 'unit', this.value)" class="col-span-2 px-2 py-1.5 border border-slate-200 rounded-lg bg-white text-center" />
+        <input type="number" step="0.1" value="${escapeHtml(it.price_paid)}" onchange="updateBillRowField(${idx}, 'price_paid', this.value)" placeholder="₹" class="col-span-2 px-2 py-1.5 border border-slate-200 rounded-lg bg-white font-bold text-right" />
+        <button type="button" onclick="removeBillRow(${idx})" class="col-span-1 text-rose-500 hover:text-rose-700 p-1 text-center font-bold">✕</button>
+      </div>
+    `).join("");
+  }
+
+  window.updateBillRowField = function (idx, field, val) {
+    if (!parsedBillDraft || !parsedBillDraft.items[idx]) return;
+    if (field === "quantity" || field === "price_paid") {
+      parsedBillDraft.items[idx][field] = parseFloat(val) || 0;
+    } else {
+      parsedBillDraft.items[idx][field] = val;
+    }
+  };
+
+  window.addBlankBillRow = function () {
+    if (!parsedBillDraft) return;
+    parsedBillDraft.items.push({ name: "", brand: "", category: "Grains & Dals", quantity: 1, unit: "kg", price_paid: 0 });
+    renderBillDraftRows();
+  };
+
+  window.removeBillRow = function (idx) {
+    if (!parsedBillDraft) return;
+    parsedBillDraft.items.splice(idx, 1);
+    renderBillDraftRows();
+  };
+
+  window.cancelBillPreview = function () {
+    parsedBillDraft = null;
+    document.getElementById("scan-result").classList.add("hidden");
+    document.getElementById("dropzone").classList.remove("hidden");
+  };
+
+  window.confirmBillImport = function () {
+    if (!parsedBillDraft) return;
+    const storeName = document.getElementById("res-store").value.trim() || "Local Store";
+    const billDate = document.getElementById("res-date").value || new Date().toISOString().slice(0, 10);
+    const totalAmt = parseFloat(document.getElementById("res-total").value) || 0;
+    const cleanItems = (parsedBillDraft.items || []).filter((x) => x.name && x.name.trim());
+    if (cleanItems.length === 0) return alert("Add at least one valid item before importing.");
+
+    const out = PantryStore.importBillItems(storeName, billDate, totalAmt, cleanItems);
+    cleanItems.forEach((it) => {
+      if (it.price_paid > 0) {
+        const up = it.quantity > 0 ? Math.round((it.price_paid / it.quantity) * 100) / 100 : it.price_paid;
+        PantryAnalytics.track("price_recorded", {
+          item_name: it.name,
+          category: it.category,
+          brand: it.brand || "",
+          store_name: storeName,
+          price_paid: it.price_paid,
+          unit_price: up,
+          unit: it.unit
+        });
+      }
+    });
+
+    alert(`Imported! ${out.updated.length} restocked, ${out.created.length} newly added.`);
+    cancelBillPreview();
+    renderAll();
+    switchTab("pantry");
+    scheduleBackgroundSync();
+  };
+
+  // ----------------- PRICE RADAR -----------------
+  window.renderPriceRadar = function () {
+    const q = (document.getElementById("radar-search") && document.getElementById("radar-search").value) || "";
+    const groups = PantryStore.getPriceRadar(q);
+    const container = document.getElementById("radar-container");
+    if (!container) return;
+
+    if (groups.length === 0) {
+      container.innerHTML = `<p class="text-xs text-slate-400 py-8 text-center">No price history recorded yet. Scan or paste a grocery bill to compare store prices!</p>`;
+      return;
+    }
+
+    container.innerHTML = groups.map((g) => {
+      const savingsBadge = g.savings_percent > 0
+        ? `<span class="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full">Save up to ${escapeHtml(g.savings_percent)}%</span>`
+        : "";
+      const cards = g.records.map((r) => {
+        const isLowest = Number(r.unit_price) === Number(g.lowest_price) && g.lowest_price > 0;
+        return `
+          <div class="p-2.5 rounded-xl border ${isLowest ? "border-brand-500 bg-brand-50/50 shadow-sm" : "border-slate-200 bg-white"} text-xs">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-bold text-slate-700">${escapeHtml(r.store_name)}</span>
+              ${isLowest ? '<span class="text-[9px] font-extrabold text-brand-700 bg-brand-200/60 px-1 rounded">CHEAPEST</span>' : ""}
+            </div>
+            <p class="text-base font-extrabold ${isLowest ? "text-brand-700" : "text-slate-900"} mt-1">₹${escapeHtml(r.price_paid)}</p>
+            <p class="text-[10px] text-slate-400">₹${escapeHtml(r.unit_price)}/${escapeHtml(r.unit)} (${escapeHtml(r.bill_date)})</p>
+          </div>
+        `;
+      }).join("");
+
+      return `
+        <div class="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 space-y-3">
+          <div class="flex items-start justify-between">
+            <div>
+              <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(g.item_name)}</h4>
+              <p class="text-xs text-slate-500">Brand: ${escapeHtml(g.brand || "Staple")}</p>
+            </div>
+            ${savingsBadge}
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">${cards}</div>
+        </div>
+      `;
+    }).join("");
+  };
+
+  // ----------------- FAMILY, ACTIVITY, FEEDBACK & PRIVACY -----------------
+  function renderFamilySection() {
+    const data = PantryStore.load();
+    if (!data) return;
+    const isAdm = PantryStore.isAdmin();
+    const curMember = PantryStore.getCurrentMember();
+
+    document.getElementById("family-meta-subtitle").textContent =
+      `${data.family.name} • ${data.family.city || "India"} • Household size: ${data.family.household_size || "-"} (${data.family.diet_type || "Veg"})`;
+
+    document.getElementById("admin-add-member-wrap").classList.toggle("hidden", !isAdm);
+    document.getElementById("non-admin-notice").classList.toggle("hidden", isAdm);
+
+    const toggle = document.getElementById("toggle-insights");
+    if (toggle) toggle.checked = Boolean(data.settings && data.settings.share_anonymous_insights !== false);
+
+    const listEl = document.getElementById("family-members-list");
+    listEl.innerHTML = (data.members || []).map((m) => {
+      const isCurrent = curMember && String(curMember.id) === String(m.id);
+      const roleTag = m.role === "admin"
+        ? `<span class="bg-brand-100 text-brand-800 text-[10px] font-extrabold px-2 py-0.5 rounded-full">Admin</span>`
+        : `<span class="bg-slate-100 text-slate-700 text-[10px] font-bold px-2 py-0.5 rounded-full">${escapeHtml(m.relation || "Member")}</span>`;
+
+      const safeId = escapeAttr(m.id);
+      const removeBtn = isAdm && m.role !== "admin"
+        ? `<button type="button" onclick="removeFamilyMember('${safeId}')" class="text-[11px] text-rose-600 hover:underline font-bold">Remove</button>`
+        : "";
+      const switchBtn = !isCurrent
+        ? `<button type="button" onclick="switchActiveDeviceMember('${safeId}')" class="text-[11px] text-brand-700 hover:underline font-bold">Use as Active</button>`
+        : `<span class="text-[10px] text-emerald-700 font-bold">Active on this device</span>`;
+
+      return `
+        <div class="p-3.5 rounded-xl border ${isCurrent ? "border-brand-300 bg-brand-50/30" : "border-slate-200 bg-slate-50/50"} flex flex-col justify-between space-y-2">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <p class="font-bold text-slate-900 text-sm">${escapeHtml(m.name)}</p>
+              <p class="text-[11px] text-slate-500">${escapeHtml(m.email || m.mobile || "Local Member")}</p>
+            </div>
+            ${roleTag}
+          </div>
+          <div class="flex items-center justify-between pt-2 border-t border-slate-200/60">
+            ${switchBtn}
+            ${removeBtn}
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  window.switchActiveDeviceMember = function (memberId) {
+    const data = PantryStore.load();
+    const m = data && data.members.find((x) => String(x.id) === String(memberId));
+    if (!m) return;
+    PantryStore.setSession({
+      member_id: m.id,
+      email: m.email,
+      name: m.name,
+      role: m.role,
+      logged_in_at: new Date().toISOString()
+    });
+    renderAll();
+  };
+
+  window.openAddMemberModal = function () {
+    if (!PantryStore.isAdmin()) return alert("Only the Family Admin can add family members.");
+    document.getElementById("mem-name").value = "";
+    document.getElementById("mem-age").value = "";
+    document.getElementById("mem-mobile").value = "";
+    document.getElementById("mem-email").value = "";
+    document.getElementById("modal-add-member").classList.remove("hidden");
+  };
+  window.closeAddMemberModal = function () {
+    document.getElementById("modal-add-member").classList.add("hidden");
+  };
+
+  window.submitNewMember = async function () {
+    const name = document.getElementById("mem-name").value.trim();
+    const email = document.getElementById("mem-email").value.trim();
+    if (!name) return alert("Enter member name.");
+
+    let member = null;
+    try {
+      member = PantryStore.addMember({
+        name: name,
+        relation: document.getElementById("mem-relation").value,
+        gender: document.getElementById("mem-gender").value,
+        age: document.getElementById("mem-age").value,
+        mobile: document.getElementById("mem-mobile").value.trim(),
+        email: email
+      });
+    } catch (e) {
+      return alert(e.message);
+    }
+
+    if (email && DriveSync.isConfigured() && DriveSync.isSignedIn()) {
+      try {
+        const shareRes = await DriveSync.shareFileWithEmail(email);
+        if (shareRes && shareRes.permissionId) {
+          PantryStore.updateMemberPermission(member.id, shareRes.permissionId);
+        }
+        alert(`${member.name} added & invited via Google Drive (${email})!`);
+      } catch (err) {
+        alert(`${member.name} added locally, but Drive share failed: ${err.message}`);
+      }
+    } else {
+      alert(`${member.name} added to your family account!`);
+    }
+
+    closeAddMemberModal();
+    renderFamilySection();
+    renderActivityLog();
+    scheduleBackgroundSync();
+  };
+
+  window.removeFamilyMember = async function (memberId) {
+    if (!PantryStore.isAdmin()) return alert("Only the Family Admin can remove members.");
+    const data = PantryStore.load();
+    const target = data && data.members.find((m) => String(m.id) === String(memberId));
+    if (!target) return;
+    if (!confirm(`Remove ${target.name} from your family pantry?`)) return;
+
+    try {
+      const removed = PantryStore.removeMember(memberId);
+      if (removed && removed.drive_permission_id && DriveSync.isConfigured() && DriveSync.isSignedIn()) {
+        await DriveSync.revokeFilePermission(removed.drive_permission_id);
+      }
+      renderFamilySection();
+      renderActivityLog();
+      scheduleBackgroundSync();
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+
+  function renderActivityLog() {
+    const data = PantryStore.load();
+    const logs = (data && data.activity_log) || [];
+    const container = document.getElementById("activity-list");
+    if (!container) return;
+
+    if (logs.length === 0) {
+      container.innerHTML = `<p class="text-xs text-slate-400 py-4 text-center">No activity recorded yet.</p>`;
+      return;
+    }
+
+    container.innerHTML = logs.map((l) => `
+      <div class="flex items-start space-x-3 p-3 bg-slate-50 rounded-xl border border-slate-100 text-xs">
+        <span class="text-base">📝</span>
+        <div class="flex-1">
+          <p class="font-semibold text-slate-800">${escapeHtml(l.description)}</p>
+          <span class="text-[10px] text-slate-400">${escapeHtml(l.created_at)}</span>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  window.handleConnectDriveClick = async function () {
+    if (!DriveSync.isConfigured()) {
+      alert("Add your free GOOGLE_CLIENT_ID in docs/config.js (see MAINTAINER_GUIDE.md) to enable Google Drive Sync.");
+      return;
+    }
+    try {
+      await DriveSync.signInWithGoogle();
+      const res = await DriveSync.syncNow({ silent: false });
+      if (res && res.ok) renderAll();
+      alert("Connected & synced with Google Drive!");
+    } catch (e) {
+      alert("Google Drive connect failed: " + e.message);
+    }
+  };
+
+  window.handleJoinFamilyFromSettings = async function () {
+    if (!confirm("Joining a shared family file will switch this device to the Admin's shared Google Drive pantry. Continue?")) return;
+    await window.handleOnboardingJoinFamily();
+  };
+
+  window.downloadV2Backup = function () {
+    const json = PantryStore.exportBackupJSON();
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `smartpantry_family_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  window.handleImportBackup = function (event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const res = PantryStore.importBackupJSON(ev.target.result);
+        renderAll();
+        scheduleBackgroundSync();
+        alert(res.mode === "v1_migrated"
+          ? "SmartPantry v1 backup imported cleanly into your family account!"
+          : "Family backup restored successfully!");
+      } catch (err) {
+        alert("Backup import error: " + err.message);
+      }
+      event.target.value = "";
+    };
+    reader.readAsText(file);
+  };
+
+  window.submitAppIdeaFeedback = async function () {
+    const cat = document.getElementById("fb-category").value;
+    const rating = parseInt(document.getElementById("fb-rating").value, 10) || 5;
+    const text = document.getElementById("fb-text").value.trim();
+    if (!text) return alert("Please type a short suggestion or daily problem we can solve next!");
+
+    const payload = await PantryAnalytics.track("feedback_submitted", {
+      feedback_category: cat,
+      feedback_text: text,
+      rating: rating
+    });
+
+    document.getElementById("fb-text").value = "";
+    alert(payload
+      ? "Thank you! Your anonymous idea has been queued to guide future helpful family apps."
+      : "Anonymous insights sharing is currently turned off in Privacy settings, so nothing was sent.");
+  };
+
+  window.toggleInsightsConsent = function () {
+    const checked = document.getElementById("toggle-insights").checked;
+    PantryStore.updateSettings({ share_anonymous_insights: checked });
+    if (!checked) {
+      PantryAnalytics.clearQueue();
+    }
+    scheduleBackgroundSync();
+  };
+
+  window.handleDeleteAccount = async function () {
+    const isAdm = PantryStore.isAdmin();
+    const msg = isAdm
+      ? "Permanently delete this family pantry from this device (and Google Drive if connected)? This cannot be undone."
+      : "Disconnect and remove SmartPantry data from this device?";
+    if (!confirm(msg)) return;
+
+    if (isAdm && DriveSync.isConfigured() && DriveSync.isSignedIn()) {
+      await DriveSync.deleteDriveFile();
+    }
+    PantryStore.deleteAllLocalData();
+    PantryAnalytics.clearQueue();
+    location.reload();
+  };
+})();

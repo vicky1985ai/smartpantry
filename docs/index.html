@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SmartPantry - Family Grocery & Price Intelligence</title>
+
+  <!-- PWA & Mobile Meta Tags (strictly relative paths for GitHub Pages + Capacitor) -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#059669" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="SmartPantry" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+
+  <!-- Tailwind CSS & Lucide Icons -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#ecfdf5',
+              100: '#d1fae5',
+              500: '#10b981',
+              600: '#059669',
+              700: '#047857',
+              800: '#065f46',
+              900: '#064e3b'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .hide-scrollbar::-webkit-scrollbar { display: none; }
+    .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col pb-24 md:pb-6">
+
+  <!-- ================= ONBOARDING / REGISTRATION OVERLAY ================= -->
+  <div id="screen-onboarding" class="hidden fixed inset-0 z-50 bg-slate-50 overflow-y-auto">
+    <div class="max-w-lg mx-auto px-4 py-6 sm:py-10 space-y-5">
+      <div class="text-center space-y-2">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-brand-700 to-brand-500 flex items-center justify-center text-white shadow-lg shadow-brand-500/25">
+          <i data-lucide="shopping-basket" class="w-8 h-8"></i>
+        </div>
+        <h1 class="text-2xl font-extrabold text-slate-900">Welcome to SmartPantry</h1>
+        <p class="text-xs text-slate-600 max-w-sm mx-auto">
+          100% Free &amp; Private Household Pantry. Your family inventory stays on <b>your device &amp; your own Google Drive</b> — never on our servers.
+        </p>
+      </div>
+
+      <!-- Quick Connect / Join Existing Family Actions -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">Quick Start Options</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button type="button" onclick="handleOnboardingGoogleSignIn()" id="btn-onboard-google"
+            class="w-full py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center space-x-2 transition shadow-sm">
+            <span>🔵</span>
+            <span>Sign in with Google</span>
+          </button>
+          <button type="button" onclick="handleOnboardingJoinFamily()" id="btn-onboard-join"
+            class="w-full py-2.5 px-3 bg-brand-50 hover:bg-brand-100 text-brand-800 border border-brand-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-2 transition">
+            <i data-lucide="users" class="w-4 h-4"></i>
+            <span>Join Shared Family</span>
+          </button>
+        </div>
+        <p id="onboard-google-note" class="text-[11px] text-slate-500 leading-relaxed">
+          Create your Family Admin account below to start immediately. Google Drive Sync &amp; invited family joining work automatically once your OAuth Client ID is added in <code>config.js</code>.
+        </p>
+      </div>
+
+      <!-- Family Admin Registration Form -->
+      <form id="form-register-family" onsubmit="submitFamilyRegistration(event)" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div class="border-b border-slate-100 pb-2">
+          <h2 class="text-sm font-extrabold text-slate-900">Create New Family Account (Admin)</h2>
+          <p class="text-[11px] text-slate-500">One account per home. Only the Admin can add or remove family members later.</p>
+        </div>
+
+        <div class="space-y-3 text-xs font-semibold">
+          <div>
+            <label class="block text-slate-600 mb-1">Family / Home Name *</label>
+            <input type="text" id="reg-family-name" required placeholder="e.g. Sharma Family Home" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-600 mb-1">Your Full Name *</label>
+              <input type="text" id="reg-name" required placeholder="e.g. Vipin Kumar" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+            </div>
+            <div>
+              <label class="block text-slate-600 mb-1">Mobile Number *</label>
+              <input type="tel" id="reg-mobile" required pattern="[0-9+\-\s]{8,15}" placeholder="10-digit mobile" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+              <span class="text-[10px] text-slate-400 font-normal">Saved only in your device / Google Drive</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-slate-600 mb-1">Gender *</label>
+              <select id="reg-gender" required class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+                <option value="Prefer not to say">Prefer not to say</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-600 mb-1">Age *</label>
+              <input type="number" id="reg-age" required min="12" max="110" placeholder="e.g. 38" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+            </div>
+            <div class="col-span-2 sm:col-span-1">
+              <label class="block text-slate-600 mb-1">Gmail (for Sync)</label>
+              <input type="email" id="reg-email" placeholder="name@gmail.com" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <label class="block text-slate-600 mb-1">City *</label>
+              <input type="text" id="reg-city" required placeholder="Dehradun" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+            </div>
+            <div>
+              <label class="block text-slate-600 mb-1">State *</label>
+              <input type="text" id="reg-state" required placeholder="Uttarakhand" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+            </div>
+            <div>
+              <label class="block text-slate-600 mb-1">Pincode</label>
+              <input type="text" id="reg-pincode" maxlength="10" placeholder="248001" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-600 mb-1">Household Size</label>
+              <input type="number" id="reg-household-size" min="1" max="30" value="4" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+            </div>
+            <div>
+              <label class="block text-slate-600 mb-1">Diet Type</label>
+              <select id="reg-diet" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+                <option value="Veg">Veg</option>
+                <option value="Eggetarian">Eggetarian</option>
+                <option value="Non-Veg">Non-Veg</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="space-y-2 pt-2 border-t border-slate-100 text-[11px] font-normal text-slate-600">
+            <label class="flex items-start space-x-2 cursor-pointer">
+              <input type="checkbox" id="reg-consent-terms" required class="mt-0.5 rounded text-brand-600" />
+              <span>
+                I accept the <a href="./terms.html" target="_blank" class="text-brand-600 font-bold underline">Terms of Service</a> and <a href="./privacy.html" target="_blank" class="text-brand-600 font-bold underline">Privacy Policy</a>. I understand my private family pantry is stored on my own device/Google Drive. *
+              </span>
+            </label>
+            <label class="flex items-start space-x-2 cursor-pointer">
+              <input type="checkbox" id="reg-consent-insights" checked class="mt-0.5 rounded text-brand-600" />
+              <span>
+                Share <b>100% anonymous</b> city/category/price trends (zero name, email, or mobile number) to help build more free apps for Indian families.
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <button type="submit" class="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-extrabold shadow-md shadow-brand-600/20 transition flex items-center justify-center space-x-2">
+          <i data-lucide="rocket" class="w-4 h-4"></i>
+          <span>Start My Family Pantry</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= TOP HEADER ================= -->
+  <header class="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <!-- Brand Logo -->
+      <div class="flex items-center space-x-2.5 min-w-0">
+        <div class="w-10 h-10 shrink-0 rounded-xl bg-gradient-to-tr from-brand-700 to-brand-500 flex items-center justify-center text-white shadow-md shadow-brand-500/20">
+          <i data-lucide="shopping-basket" class="w-6 h-6"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-tight truncate">SmartPantry</h1>
+          <p id="header-family-name" class="text-[11px] text-slate-500 font-semibold truncate">Family Pantry</p>
+        </div>
+      </div>
+
+      <!-- Header Actions -->
+      <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
+        <!-- Active Member Badge -->
+        <button onclick="switchTab('family')" id="header-member-pill" title="Active member &amp; family panel"
+          class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-bold text-slate-800 flex items-center space-x-1 transition">
+          <span>👤</span>
+          <span id="header-member-name" class="max-w-[75px] sm:max-w-[120px] truncate">Member</span>
+          <span id="header-admin-badge" class="hidden text-[9px] bg-brand-100 text-brand-800 px-1.5 py-0.5 rounded-full font-extrabold">Admin</span>
+        </button>
+
+        <!-- Google Drive Sync Pill -->
+        <button onclick="triggerSyncNow()" id="sync-status-btn" title="Sync with Google Drive"
+          class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center space-x-1 transition">
+          <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
+          <span id="sync-status-text" class="hidden sm:inline">Local Mode</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= MAIN CONTAINER ================= -->
+  <main class="max-w-6xl mx-auto px-4 py-5 flex-1 w-full">
+
+    <!-- DESKTOP TOP NAV TABS -->
+    <div class="hidden md:flex items-center space-x-1 bg-slate-200/70 p-1 rounded-2xl mb-6 max-w-3xl mx-auto border border-slate-300/60">
+      <button onclick="switchTab('pantry')" id="nav-d-pantry" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 bg-white text-brand-700 shadow-sm">
+        <i data-lucide="package" class="w-4 h-4"></i>
+        <span>Pantry (सामान)</span>
+      </button>
+      <button onclick="switchTab('shopping')" id="nav-d-shopping" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 text-slate-600 hover:text-slate-900">
+        <i data-lucide="check-square" class="w-4 h-4"></i>
+        <span>Shopping List</span>
+        <span id="badge-shopping-count" class="hidden ml-1 px-1.5 bg-rose-500 text-white rounded-full text-[10px]">0</span>
+      </button>
+      <button onclick="switchTab('scanner')" id="nav-d-scanner" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 text-slate-600 hover:text-slate-900">
+        <i data-lucide="receipt" class="w-4 h-4"></i>
+        <span>Scan Bill (बिल)</span>
+      </button>
+      <button onclick="switchTab('radar')" id="nav-d-radar" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 text-slate-600 hover:text-slate-900">
+        <i data-lucide="trending-down" class="w-4 h-4"></i>
+        <span>Price Radar</span>
+      </button>
+      <button onclick="switchTab('family')" id="nav-d-family" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 text-slate-600 hover:text-slate-900">
+        <i data-lucide="users" class="w-4 h-4"></i>
+        <span>Family &amp; More</span>
+      </button>
+    </div>
+
+    <!-- ================= VIEW 1: PANTRY / INVENTORY ================= -->
+    <section id="view-pantry" class="tab-view block space-y-5">
+      <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <!-- Search Bar with 1-tap Clear Button -->
+        <div class="relative flex-1 max-w-md">
+          <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
+          <input type="text" id="pantry-search" oninput="onSearchInput()" placeholder="Search atta, egg, stationery, fridge..."
+            class="w-full pl-10 pr-9 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition shadow-sm" />
+          <button type="button" id="btn-clear-pantry-search" onclick="clearPantrySearch()" title="Clear search"
+            class="hidden absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-600 rounded-lg transition">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="flex items-center space-x-2">
+          <button onclick="openAddItemModal()" class="flex-1 sm:flex-none flex items-center justify-center space-x-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold shadow-md shadow-brand-600/20 transition">
+            <i data-lucide="plus-circle" class="w-4 h-4"></i>
+            <span>Add Item</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Dynamic Category Filter Chips -->
+      <div id="category-chips-container" class="flex items-center space-x-2 overflow-x-auto hide-scrollbar pb-1 text-xs font-semibold"></div>
+
+      <!-- Status Filter Tabs -->
+      <div class="flex items-center space-x-3 overflow-x-auto hide-scrollbar border-b border-slate-200 pb-2 text-xs font-bold text-slate-500 whitespace-nowrap">
+        <button onclick="setStatusFilter('All')" id="status-tab-all" class="text-brand-600 border-b-2 border-brand-600 pb-2 font-extrabold">All Pantry (<span id="count-all">0</span>)</button>
+        <button onclick="setStatusFilter('low')" id="status-tab-low" class="hover:text-slate-900 pb-2">🟡 Running Low (<span id="count-low">0</span>)</button>
+        <button onclick="setStatusFilter('out_of_stock')" id="status-tab-out" class="hover:text-slate-900 pb-2">🔴 Empty / Out (<span id="count-out">0</span>)</button>
+        <button onclick="setStatusFilter('in_stock')" id="status-tab-in" class="hover:text-slate-900 pb-2">🟢 In Stock (<span id="count-in">0</span>)</button>
+      </div>
+
+      <!-- Inventory Grid -->
+      <div id="inventory-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      <div id="inventory-empty" class="hidden text-center py-12 bg-white rounded-2xl border border-slate-200">
+        <i data-lucide="package-search" class="w-12 h-12 mx-auto text-slate-300 mb-2"></i>
+        <p class="text-sm font-semibold text-slate-700">No items found</p>
+        <p class="text-xs text-slate-400 mt-1">Add an item, import a v1 backup, or clear your search/filters.</p>
+      </div>
+    </section>
+
+    <!-- ================= VIEW 2: SHOPPING LIST ================= -->
+    <section id="view-shopping" class="tab-view hidden space-y-5">
+      <div class="bg-gradient-to-r from-amber-500/10 via-brand-500/10 to-emerald-500/10 p-4 rounded-2xl border border-amber-200/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">🛒 Live Shared Shopping List</h2>
+          <p class="text-xs text-slate-600 mt-0.5">
+            Starred staples (⭐) appear automatically when low/empty. Non-starred items wait below for you to choose.
+          </p>
+        </div>
+        <button onclick="openQuickShopModal()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center space-x-1.5">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span>Add Custom Item</span>
+        </button>
+      </div>
+
+      <!-- Empty & Low Picker -->
+      <div id="empty-low-section" class="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center space-x-2">
+            <span class="text-base">📋</span>
+            <h3 class="text-xs font-extrabold text-amber-950 uppercase tracking-wide">Empty &amp; Low Pantry Items (Choose to Add)</h3>
+            <span id="empty-low-badge" class="bg-amber-200 text-amber-900 text-[10px] font-bold px-2 py-0.5 rounded-full">0</span>
+          </div>
+          <span class="text-[11px] text-amber-700 font-medium hidden sm:inline">Tap "+ Add" to queue for shopping</span>
+        </div>
+        <div id="empty-low-picker-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+        <p id="empty-low-empty-msg" class="text-xs text-amber-800/70 py-2 text-center italic hidden">No other empty or low items waiting.</p>
+      </div>
+
+      <!-- Active Shopping List -->
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+        <div class="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-500">
+          <span>ACTIVE SHOPPING LIST</span>
+          <span id="shopping-pending-count" class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-bold">0 Items</span>
+        </div>
+        <div id="shopping-list-container" class="divide-y divide-slate-100"></div>
+        <div id="shopping-empty" class="hidden text-center py-12">
+          <i data-lucide="check-circle-2" class="w-12 h-12 mx-auto text-brand-500 mb-2"></i>
+          <p class="text-sm font-bold text-slate-800">Your shopping list is clear!</p>
+          <p class="text-xs text-slate-400 mt-0.5">Everything is well-stocked or not needed right now.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= VIEW 3: OFFLINE FREE BILL SCANNER ================= -->
+    <section id="view-scanner" class="tab-view hidden space-y-5">
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div class="flex items-center space-x-3">
+          <div class="w-10 h-10 rounded-xl bg-brand-100 text-brand-700 flex items-center justify-center">
+            <i data-lucide="scan-line" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <h2 class="text-base font-bold text-slate-900">On-Device Receipt Scanner (100% Free)</h2>
+            <p class="text-xs text-slate-500">Supports Blinkit, Zepto, Instamart, JioMart, BigBasket, DMart &amp; kirana bills — runs privately inside your phone.</p>
+          </div>
+        </div>
+
+        <div id="dropzone" onclick="triggerFileInput()"
+          class="border-2 border-dashed border-slate-300 hover:border-brand-500 bg-slate-50 hover:bg-brand-50/30 rounded-2xl p-7 text-center cursor-pointer transition flex flex-col items-center justify-center space-y-2.5">
+          <div class="w-12 h-12 rounded-full bg-white shadow-sm flex items-center justify-center text-brand-600 border border-slate-200">
+            <i data-lucide="camera" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <p class="text-sm font-bold text-slate-800">Take Photo or Upload Bill Screenshot</p>
+            <p class="text-xs text-slate-500 mt-0.5">No images ever leave your device</p>
+          </div>
+          <span class="text-[11px] font-semibold text-brand-700 bg-brand-100/70 px-2.5 py-1 rounded-full">
+            Zero-Cost On-Device OCR (Tesseract.js)
+          </span>
+          <input type="file" id="bill-file-input" accept="image/*" capture="environment" class="hidden" onchange="handleBillUpload(event)" />
+        </div>
+
+        <!-- Optional quick paste receipt text -->
+        <details class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+          <summary class="font-bold text-slate-700 cursor-pointer">Or paste / type receipt text directly</summary>
+          <div class="mt-2.5 space-y-2">
+            <textarea id="bill-paste-text" rows="4" placeholder="Example:&#10;DMart&#10;Tata Sampann Toor Dal 1kg 175&#10;Fortune Mustard Oil 1L 145&#10;Total 320"
+              class="w-full p-2.5 border border-slate-200 rounded-xl text-xs bg-white font-mono"></textarea>
+            <button type="button" onclick="parsePastedReceipt()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold">
+              Extract Items from Text
+            </button>
+          </div>
+        </details>
+
+        <div id="scan-loading" class="hidden text-center py-8 space-y-3">
+          <div class="inline-block w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full animate-spin"></div>
+          <p class="text-sm font-bold text-slate-800">Reading receipt inside your device...</p>
+          <p id="scan-progress-text" class="text-xs text-slate-500">Initializing offline OCR engine...</p>
+        </div>
+
+        <!-- Editable Scan Preview Table -->
+        <div id="scan-result" class="hidden space-y-4 pt-4 border-t border-slate-200">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs font-semibold">
+            <div>
+              <label class="block text-[10px] uppercase text-slate-400 mb-1">Store / App Name</label>
+              <input type="text" id="res-store" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-sm font-bold" />
+            </div>
+            <div>
+              <label class="block text-[10px] uppercase text-slate-400 mb-1">Bill Date</label>
+              <input type="date" id="res-date" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[10px] uppercase text-slate-400 mb-1">Total Amount (₹)</label>
+              <input type="number" step="0.1" id="res-total" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-sm font-bold text-brand-700" />
+            </div>
+          </div>
+
+          <div class="border border-slate-200 rounded-xl overflow-hidden">
+            <div class="p-2.5 bg-slate-100 text-xs font-bold text-slate-600 flex items-center justify-between">
+              <span>EDIT EXTRACTED ITEMS (<span id="res-items-count">0</span>)</span>
+              <button type="button" onclick="addBlankBillRow()" class="text-brand-700 hover:underline font-bold">+ Add Row</button>
+            </div>
+            <div id="res-items-list" class="divide-y divide-slate-100 max-h-96 overflow-y-auto p-2 space-y-2"></div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2">
+            <button type="button" onclick="cancelBillPreview()" class="px-4 py-2.5 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold">Discard</button>
+            <button type="button" onclick="confirmBillImport()" class="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-md shadow-brand-600/20 flex items-center space-x-1.5">
+              <i data-lucide="check-check" class="w-4 h-4"></i>
+              <span>Confirm &amp; Sync to Pantry</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= VIEW 4: PRICE RADAR ================= -->
+    <section id="view-radar" class="tab-view hidden space-y-5">
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900 flex items-center space-x-2">
+              <i data-lucide="trending-down" class="w-5 h-5 text-brand-600"></i>
+              <span>Price &amp; Vendor Intelligence</span>
+            </h2>
+            <p class="text-xs text-slate-500">Compare prices recorded from your family's bills across stores.</p>
+          </div>
+          <div class="relative w-full sm:w-64">
+            <i data-lucide="search" class="w-4 h-4 absolute left-3 top-2.5 text-slate-400"></i>
+            <input type="text" id="radar-search" oninput="renderPriceRadar()" placeholder="Search product price..."
+              class="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500" />
+          </div>
+        </div>
+        <div id="radar-container" class="space-y-4"></div>
+      </div>
+    </section>
+
+    <!-- ================= VIEW 5: FAMILY, CLOUD SYNC, INSIGHTS & SETTINGS ================= -->
+    <section id="view-family" class="tab-view hidden space-y-5">
+
+      <!-- Card 1: Admin-Only Family Member Management -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900 flex items-center space-x-2">
+              <span>👥 Family Account &amp; Members</span>
+            </h2>
+            <p id="family-meta-subtitle" class="text-xs text-slate-500">One shared home pantry controlled by the Family Admin.</p>
+          </div>
+          <div id="admin-add-member-wrap">
+            <button onclick="openAddMemberModal()" class="px-3.5 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-sm transition flex items-center space-x-1.5">
+              <i data-lucide="user-plus" class="w-4 h-4"></i>
+              <span>Add Family Member</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="non-admin-notice" class="hidden bg-amber-50 border border-amber-200 text-amber-900 text-xs px-3 py-2 rounded-xl font-medium">
+          ℹ️ Only the <b>Family Admin</b> can add or remove users or delete the family account.
+        </div>
+
+        <div id="family-members-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+      </div>
+
+      <!-- Card 2: Google Drive Sync & v1 Backup Migration -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+          <h3 class="text-sm font-extrabold text-slate-900 flex items-center space-x-2">
+            <i data-lucide="cloud" class="w-4 h-4 text-brand-600"></i>
+            <span>Google Drive Family Sync</span>
+          </h3>
+          <p id="drive-card-desc" class="text-xs text-slate-500">
+            Your family data syncs privately inside the Family Admin's own Google Drive (`SmartPantry_Family.json`).
+          </p>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button onclick="handleConnectDriveClick()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition">Connect / Sign In Google</button>
+            <button onclick="triggerSyncNow()" class="px-3.5 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition">Sync Now</button>
+            <button onclick="handleJoinFamilyFromSettings()" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition">Join Shared File</button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+          <h3 class="text-sm font-extrabold text-slate-900 flex items-center space-x-2">
+            <i data-lucide="database" class="w-4 h-4 text-brand-600"></i>
+            <span>Backup &amp; Import (v1 Render Compatible)</span>
+          </h3>
+          <p class="text-xs text-slate-500">
+            Export your complete family JSON anytime, or import a backup downloaded from your Render v1 SmartPantry app!
+          </p>
+          <div class="space-y-2.5 pt-1">
+            <button onclick="downloadV2Backup()" class="px-3.5 py-2 bg-brand-50 hover:bg-brand-100 text-brand-800 border border-brand-200 rounded-xl text-xs font-bold transition flex items-center space-x-1.5">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Download Family Backup (.json)</span>
+            </button>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Import Backup File (v1 or v2 .json)</label>
+              <input type="file" id="v2-backup-import" accept=".json" onchange="handleImportBackup(event)" class="w-full text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Suggest Next App / Feature Feedback (Anonymous Founder Insights) -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div>
+          <h3 class="text-sm font-extrabold text-slate-900">💡 Suggest What Helpful App We Should Build Next</h3>
+          <p class="text-xs text-slate-500">Tell us another daily household problem you face. Sent anonymously (zero personal details).</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-semibold">
+          <select id="fb-category" class="px-3 py-2 border border-slate-200 rounded-xl bg-white">
+            <option value="Medicine & Health Tracker">Medicine &amp; Expiry Tracker</option>
+            <option value="Home Bills & Maintenance">Home Bills &amp; Maintenance</option>
+            <option value="Kids & Study Stationery">Kids &amp; Study Management</option>
+            <option value="Monthly Budget & Expense">Family Budget &amp; Expense</option>
+            <option value="SmartPantry Feature Request">SmartPantry Improvement</option>
+            <option value="Other Daily Problem">Other Daily Problem</option>
+          </select>
+          <select id="fb-rating" class="px-3 py-2 border border-slate-200 rounded-xl bg-white">
+            <option value="5">⭐⭐⭐⭐⭐ Love SmartPantry</option>
+            <option value="4">⭐⭐⭐⭐ Very Useful</option>
+            <option value="3">⭐⭐⭐ Good, Needs Work</option>
+            <option value="2">⭐⭐ Needs Improvement</option>
+          </select>
+          <button type="button" onclick="submitAppIdeaFeedback()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold transition">Submit Idea Anonymously</button>
+        </div>
+        <input type="text" id="fb-text" maxlength="280" placeholder="e.g. Please build an app to track home medicine expiry dates or appliance warranty/service dates..."
+          class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+      </div>
+
+      <!-- Card 4: Activity Log -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">📜 Family Activity Log</h3>
+            <p class="text-xs text-slate-500">Recent stock updates, purchases, and bill scans by family members.</p>
+          </div>
+        </div>
+        <div id="activity-list" class="space-y-2.5 max-h-72 overflow-y-auto"></div>
+      </div>
+
+      <!-- Card 5: Privacy Controls & Play Store Account Deletion -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">🛡️ Privacy, Consent &amp; Data Controls</h3>
+            <p class="text-xs text-slate-500">Control anonymous trend sharing or permanently delete your family account.</p>
+          </div>
+          <label class="inline-flex items-center cursor-pointer space-x-2 text-xs font-bold text-slate-700">
+            <input type="checkbox" id="toggle-insights" onchange="toggleInsightsConsent()" class="rounded text-brand-600 w-4 h-4" />
+            <span>Share Anonymous Insights</span>
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
+          <div class="flex items-center space-x-4 font-semibold text-brand-700">
+            <a href="./privacy.html" target="_blank" class="hover:underline">Privacy Policy</a>
+            <a href="./terms.html" target="_blank" class="hover:underline">Terms of Service</a>
+            <a href="./MAINTAINER_GUIDE.md" target="_blank" class="hover:underline text-slate-500">Setup Guide</a>
+          </div>
+          <button onclick="handleDeleteAccount()" id="btn-delete-account" class="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition flex items-center space-x-1.5">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Delete Family Account &amp; Data</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ================= BOTTOM NAVIGATION (MOBILE) ================= -->
+  <nav class="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-2 flex items-center justify-around">
+    <button onclick="switchTab('pantry')" id="nav-m-pantry" class="flex flex-col items-center text-brand-600 font-bold text-[11px] py-1 px-2">
+      <i data-lucide="package" class="w-5 h-5 mb-0.5"></i>
+      <span>Pantry</span>
+    </button>
+    <button onclick="switchTab('shopping')" id="nav-m-shopping" class="flex flex-col items-center text-slate-400 font-semibold text-[11px] py-1 px-2 relative">
+      <i data-lucide="check-square" class="w-5 h-5 mb-0.5"></i>
+      <span>Shopping</span>
+      <span id="badge-shopping-count-mobile" class="hidden absolute top-0.5 right-1 px-1 bg-rose-500 text-white rounded-full text-[9px] font-bold">0</span>
+    </button>
+    <button onclick="switchTab('scanner')" id="nav-m-scanner" class="flex flex-col items-center text-slate-400 font-semibold text-[11px] py-1 px-2">
+      <div class="w-9 h-9 rounded-full bg-brand-600 text-white flex items-center justify-center -mt-4 shadow-lg shadow-brand-600/30">
+        <i data-lucide="scan" class="w-5 h-5"></i>
+      </div>
+      <span class="mt-0.5">Scan Bill</span>
+    </button>
+    <button onclick="switchTab('radar')" id="nav-m-radar" class="flex flex-col items-center text-slate-400 font-semibold text-[11px] py-1 px-2">
+      <i data-lucide="trending-down" class="w-5 h-5 mb-0.5"></i>
+      <span>Prices</span>
+    </button>
+    <button onclick="switchTab('family')" id="nav-m-family" class="flex flex-col items-center text-slate-400 font-semibold text-[11px] py-1 px-2">
+      <i data-lucide="users" class="w-5 h-5 mb-0.5"></i>
+      <span>Family</span>
+    </button>
+  </nav>
+
+  <!-- ================= MODAL: ADD ITEM ================= -->
+  <div id="modal-add-item" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900">Add Item to Pantry</h3>
+        <button onclick="closeAddItemModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="space-y-3 text-xs font-semibold">
+        <div>
+          <label class="block text-slate-600 mb-1">Product Name</label>
+          <div class="flex space-x-2">
+            <input type="text" id="add-name" placeholder="e.g. A4 Notebook, Fortune Oil..." class="flex-1 px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+            <button type="button" onclick="autoEnrichProduct()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center space-x-1">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-600"></i>
+              <span>Auto Fill</span>
+            </button>
+          </div>
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-slate-600">Category</label>
+            <button type="button" onclick="openAddCategoryModal()" class="text-brand-600 hover:underline text-[11px] font-bold">+ New Category</button>
+          </div>
+          <select id="add-category" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"></select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Brand (Optional)</label>
+            <input type="text" id="add-brand" placeholder="e.g. Fortune" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Preferred Brand ⭐</label>
+            <input type="text" id="add-preferred-brand" placeholder="Star staple brand" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Quantity</label>
+            <input type="number" step="0.1" id="add-qty" value="1" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Unit</label>
+            <select id="add-unit" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+              <option value="kg">kg</option><option value="g">g</option><option value="L">L</option><option value="ml">ml</option>
+              <option value="pcs">pcs</option><option value="pack">pack</option><option value="bottle">bottle</option><option value="box">box</option>
+              <option value="roll">roll</option><option value="meter">meter</option><option value="bundle">bundle</option><option value="strip">strip</option>
+            </select>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-slate-600">Location</label>
+              <button type="button" onclick="openAddLocationModal()" class="text-brand-600 hover:underline text-[11px] font-bold">+ New</button>
+            </div>
+            <select id="add-location" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"></select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Stock Status</label>
+          <div class="grid grid-cols-3 gap-2">
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer"><input type="radio" name="add-status" value="in_stock" checked /><span>🟢 In Stock</span></label>
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer"><input type="radio" name="add-status" value="low" /><span>🟡 Low</span></label>
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer"><input type="radio" name="add-status" value="out_of_stock" /><span>🔴 Empty</span></label>
+          </div>
+        </div>
+      </div>
+      <div class="pt-2 flex justify-end space-x-2">
+        <button onclick="closeAddItemModal()" class="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+        <button onclick="submitNewItem()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-md">Save to Pantry</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: EDIT ITEM ================= -->
+  <div id="modal-edit-item" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900">✏️ Edit Item Details</h3>
+        <button onclick="closeEditModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <input type="hidden" id="edit-id" />
+      <div class="space-y-3 text-xs font-semibold">
+        <div>
+          <label class="block text-slate-600 mb-1">Product Name</label>
+          <input type="text" id="edit-name" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold" />
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-slate-600">Category</label>
+            <button type="button" onclick="openAddCategoryModal()" class="text-brand-600 hover:underline text-[11px] font-bold">+ New Category</button>
+          </div>
+          <select id="edit-category" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"></select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Brand Name</label>
+            <input type="text" id="edit-brand" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Preferred Brand ⭐</label>
+            <input type="text" id="edit-preferred-brand" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Brand Reason / Note</label>
+          <input type="text" id="edit-brand-reason" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Quantity</label>
+            <input type="number" step="0.1" id="edit-qty" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Unit</label>
+            <select id="edit-unit" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+              <option value="kg">kg</option><option value="g">g</option><option value="L">L</option><option value="ml">ml</option>
+              <option value="pcs">pcs</option><option value="pack">pack</option><option value="bottle">bottle</option><option value="box">box</option>
+              <option value="roll">roll</option><option value="meter">meter</option><option value="bundle">bundle</option><option value="strip">strip</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Low Alert At</label>
+            <input type="number" step="0.1" id="edit-min-threshold" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-slate-600">Storage Location</label>
+            <button type="button" onclick="openAddLocationModal()" class="text-brand-600 hover:underline text-[11px] font-bold">+ New Location</button>
+          </div>
+          <select id="edit-location" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"></select>
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Stock Status</label>
+          <div class="grid grid-cols-3 gap-2">
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer"><input type="radio" name="edit-status" value="in_stock" /><span>🟢 In Stock</span></label>
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer"><input type="radio" name="edit-status" value="low" /><span>🟡 Low</span></label>
+            <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer"><input type="radio" name="edit-status" value="out_of_stock" /><span>🔴 Empty</span></label>
+          </div>
+        </div>
+      </div>
+      <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
+        <button type="button" onclick="deleteInventoryItemFromModal()" class="px-3 py-2 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-bold flex items-center space-x-1">
+          <i data-lucide="trash-2" class="w-4 h-4"></i><span>Delete</span>
+        </button>
+        <div class="flex space-x-2">
+          <button type="button" onclick="closeEditModal()" class="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+          <button type="button" onclick="submitEditItem()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold">Save Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: ADD CUSTOM CATEGORY ================= -->
+  <div id="modal-add-category" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900">🏷️ Add New Category</h3>
+        <button onclick="closeAddCategoryModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="space-y-3 text-xs font-semibold">
+        <div>
+          <label class="block text-slate-600 mb-1">Category Name</label>
+          <input type="text" id="new-cat-name" placeholder="e.g. Stationery, Medicines, Pooja..." class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Emoji Icon</label>
+          <input type="text" id="new-cat-icon" value="📦" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+      </div>
+      <div class="pt-2 flex justify-end space-x-2">
+        <button onclick="closeAddCategoryModal()" class="px-3 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+        <button onclick="submitNewCategory()" class="px-4 py-2 bg-brand-600 text-white rounded-xl text-xs font-bold">Add Category</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: ADD CUSTOM LOCATION ================= -->
+  <div id="modal-add-location" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900">📍 Add New Location</h3>
+        <button onclick="closeAddLocationModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="space-y-3 text-xs font-semibold">
+        <div>
+          <label class="block text-slate-600 mb-1">Location Name</label>
+          <input type="text" id="new-loc-name" placeholder="e.g. Balcony Shelf, Car Trunk..." class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Emoji Icon</label>
+          <input type="text" id="new-loc-icon" value="📍" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+      </div>
+      <div class="pt-2 flex justify-end space-x-2">
+        <button onclick="closeAddLocationModal()" class="px-3 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+        <button onclick="submitNewLocation()" class="px-4 py-2 bg-brand-600 text-white rounded-xl text-xs font-bold">Add Location</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: STAR BRAND ================= -->
+  <div id="modal-star-brand" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900">⭐ Star Preference</h3>
+        <button onclick="closeStarModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <input type="hidden" id="star-item-id" />
+      <div class="space-y-3 text-xs font-semibold">
+        <p id="star-item-title" class="text-sm font-bold text-slate-800"></p>
+        <p class="text-[11px] text-slate-500">⭐ Starred staples automatically appear in your shopping list when low or empty.</p>
+        <div>
+          <label class="block text-slate-600 mb-1">Preferred Brand</label>
+          <input type="text" id="star-brand-input" placeholder="e.g. Tata Sampann, Amul..." class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Reason (Optional)</label>
+          <input type="text" id="star-reason-input" placeholder="e.g. Best quality" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+      </div>
+      <div class="pt-2 flex items-center justify-between">
+        <button id="btn-unstar" onclick="removeStarBrand()" type="button" class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold">Remove Star</button>
+        <div class="flex space-x-2">
+          <button onclick="closeStarModal()" class="px-3 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+          <button onclick="saveStarBrand()" class="px-4 py-2 bg-brand-600 text-white rounded-xl text-xs font-bold">Save ⭐</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: QUICK ADD SHOPPING ================= -->
+  <div id="modal-quick-shop" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900">🛒 Add to Shopping List</h3>
+        <button onclick="closeQuickShopModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="space-y-3 text-xs font-semibold">
+        <div>
+          <label class="block text-slate-600 mb-1">Item Name</label>
+          <input type="text" id="shop-name-input" placeholder="e.g. Paneer, Ball Pens..." class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Preferred Brand (Optional ⭐)</label>
+          <input type="text" id="shop-brand-input" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Quantity</label>
+            <input type="number" step="0.1" id="shop-qty-input" value="1" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Unit</label>
+            <select id="shop-unit-input" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
+              <option value="pack">pack</option><option value="pcs">pcs</option><option value="kg">kg</option><option value="L">L</option><option value="g">g</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="pt-2 flex justify-end space-x-2">
+        <button onclick="closeQuickShopModal()" class="px-3 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+        <button onclick="submitQuickShopItem()" class="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold">Add to List</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: ADD FAMILY MEMBER (ADMIN ONLY) ================= -->
+  <div id="modal-add-member" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-900">👤 Add Family Member (Admin Only)</h3>
+        <button onclick="closeAddMemberModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="space-y-3 text-xs font-semibold">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Member Name *</label>
+            <input type="text" id="mem-name" placeholder="e.g. Sunita" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Relation</label>
+            <select id="mem-relation" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+              <option value="Spouse">Spouse</option><option value="Parent">Parent</option><option value="Child">Child</option>
+              <option value="Sibling">Sibling</option><option value="Helper">House Helper</option><option value="Other">Other</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Gender</label>
+            <select id="mem-gender" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+              <option value="Female">Female</option><option value="Male">Male</option><option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Age</label>
+            <input type="number" id="mem-age" min="5" max="110" placeholder="35" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Mobile Number</label>
+            <input type="tel" id="mem-mobile" placeholder="10-digit mobile" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Gmail Address (for Sync)</label>
+            <input type="email" id="mem-email" placeholder="member@gmail.com" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+        </div>
+        <p class="text-[11px] font-normal text-slate-500">
+          When connected to Google Drive, entering their Gmail shares <code>SmartPantry_Family.json</code> automatically so they can tap "Join Shared Family" on their phone.
+        </p>
+      </div>
+      <div class="pt-2 flex justify-end space-x-2">
+        <button onclick="closeAddMemberModal()" class="px-3 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+        <button onclick="submitNewMember()" class="px-4 py-2 bg-brand-600 text-white rounded-xl text-xs font-bold">Add Member</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= APPLICATION SCRIPTS ================= -->
+  <script src="./config.js"></script>
+  <script src="./store.js"></script>
+  <script src="./analytics.js"></script>
+  <script src="./drive-sync.js"></script>
+  <script src="./ocr.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
