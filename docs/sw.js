@@ -4,7 +4,7 @@
  * Pre-caches core static assets using relative paths so the app loads
  * instantaneously offline on GitHub Pages (/smartpantry/) and Capacitor.
  */
-const CACHE_NAME = "smartpantry-v2-cache-1";
+const CACHE_NAME = "smartpantry-v2-cache-2";
 const APP_ASSETS = [
   "./",
   "./index.html",

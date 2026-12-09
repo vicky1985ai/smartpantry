@@ -13,7 +13,7 @@
     // Paste your free Google Cloud Browser API Key (for Google Picker so family members can join):
     GOOGLE_API_KEY: "AIzaSyDFR7t9qaj4jlRMpNwYJGGAIrAfDFAZfRA",
     // Paste your free Google Apps Script Web App URL (from founder-sheet-script.gs) to collect anonymous insights in Google Sheets:
-    ANALYTICS_WEBHOOK_URL: "",
+    ANALYTICS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbzLESShe4NKyNZbAqy8fhEXwX8mUnrm-r33D9o6UIo5g1MxaQh_IoAzwFy_DhtLArW6/exec",
     // Optional Firebase Web Config (leave null if using only Google Sheet insights):
     FIREBASE_CONFIG: null,
     DRIVE_FILE_NAME: "SmartPantry_Family.json",
