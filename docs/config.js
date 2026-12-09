@@ -9,7 +9,7 @@
     APP_NAME: "SmartPantry",
     APP_VERSION: "2.0.0",
     // Paste your free Google Cloud OAuth 2.0 Web Client ID to enable 1-Tap Google Sign-In & Drive Sync:
-    GOOGLE_CLIENT_ID: "",
+    GOOGLE_CLIENT_ID: "676243703893-sv08d0124dfvmele4b4vhb722b56ao2t.apps.googleusercontent.com",
     // Paste your free Google Cloud Browser API Key (for Google Picker so family members can join):
     GOOGLE_API_KEY: "",
     // Paste your free Google Apps Script Web App URL (from founder-sheet-script.gs) to collect anonymous insights in Google Sheets:
