@@ -98,12 +98,25 @@
     const cfg = getConfig();
 
     return new Promise((resolve, reject) => {
+      const requiredDriveScope = "https://www.googleapis.com/auth/drive.file";
       const client = google.accounts.oauth2.initTokenClient({
         client_id: cfg.GOOGLE_CLIENT_ID.trim(),
-        scope: cfg.DRIVE_SCOPE || "https://www.googleapis.com/auth/drive.file openid email profile",
+        scope: cfg.DRIVE_SCOPE || `${requiredDriveScope} openid email profile`,
+        include_granted_scopes: true,
         callback: (resp) => {
           if (resp.error) {
             reject(new Error(resp.error_description || resp.error));
+            return;
+          }
+          const hasDriveScope = typeof google.accounts.oauth2.hasGrantedAllScopes === "function"
+            ? google.accounts.oauth2.hasGrantedAllScopes(resp, requiredDriveScope)
+            : String(resp.scope || "").includes(requiredDriveScope);
+          if (!hasDriveScope) {
+            accessToken = null;
+            tokenExpiresAt = 0;
+            reject(new Error(
+              "Google Drive permission checkbox was not ticked! Please tap 'Sign in with Google' again and CHECK the box 'See, edit, create, and delete only the specific Google Drive files you use with this app', then tap Continue."
+            ));
             return;
           }
           accessToken = resp.access_token;
@@ -136,7 +149,7 @@
   async function signInWithGoogle() {
     emitStatus("syncing", "Connecting Google Account...");
     try {
-      const token = await requestAccessToken("consent");
+      const token = await requestAccessToken("select_account consent");
       const user = await fetchGoogleProfile(token);
       emitStatus("connected", `Signed in as ${user.email}`);
       return user;
@@ -176,6 +189,13 @@
     }
     if (!res.ok) {
       const msg = (parsed && parsed.error && parsed.error.message) || `Drive API error (${res.status})`;
+      if (res.status === 403 && /insufficient.*scope/i.test(msg)) {
+        accessToken = null;
+        tokenExpiresAt = 0;
+        throw new Error(
+          "Google Drive permission was not granted. Please tap 'Sign in with Google' again and TICK the Google Drive checkbox before clicking Continue."
+        );
+      }
       throw new Error(msg);
     }
     return parsed;
