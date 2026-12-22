@@ -9,6 +9,8 @@
   const DATA_KEY = "smartpantry_v2_data";
   const SESSION_KEY = "smartpantry_v2_session";
   const DRIVE_META_KEY = "smartpantry_v2_drive_meta";
+  const PROMPT_DISMISSED_KEY = "smartpantry_v2_order_prompt_at";
+  const DAY_MS = 24 * 60 * 60 * 1000;
 
   const DEFAULT_CATEGORIES = [
     { id: "cat_grains", name: "Grains & Dals", icon: "🌾" },
@@ -137,6 +139,7 @@
       inventory: [],
       shopping_list: [],
       price_history: [],
+      synced_orders: [],
       activity_log: [
         {
           id: makeId("act"),
@@ -176,6 +179,7 @@
       if (!parsed.settings) parsed.settings = { share_anonymous_insights: true, consent_accepted_at: null };
       if (!parsed.locations || parsed.locations.length === 0) parsed.locations = cloneDefaults(DEFAULT_LOCATIONS, nowIso());
       if (!parsed.categories || parsed.categories.length === 0) parsed.categories = cloneDefaults(DEFAULT_CATEGORIES, nowIso());
+      if (!Array.isArray(parsed.synced_orders)) parsed.synced_orders = [];
       return parsed;
     } catch (e) {
       return null;
@@ -812,16 +816,104 @@
     return true;
   }
 
-  function importBillItems(storeName, billDate, totalAmount, items) {
+  function fnv1aHex(str, seed) {
+    let h = seed >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return ("00000000" + h.toString(16)).slice(-8);
+  }
+
+  function computeOrderFingerprint(orderInfo) {
+    const o = orderInfo || {};
+    const store = String(o.store_name || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const date = String(o.bill_date || "").trim();
+    const total = Math.round((Number(o.total_amount) || 0) * 100);
+    const itemsSig = (o.items || [])
+      .filter((it) => it && it.name && String(it.name).trim())
+      .map((it) => {
+        const nm = String(it.name).trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        const qt = Math.round((Number(it.quantity) || 1) * 100);
+        const pr = Math.round((Number(it.price_paid) || 0) * 100);
+        return `${nm}:${qt}:${pr}`;
+      })
+      .sort()
+      .join("|");
+    const canonical = `${store}||${date}||${total}||${itemsSig}`;
+    return `fp_${fnv1aHex(canonical, 0x811c9dc5)}${fnv1aHex(canonical, 0x9e3779b1)}`;
+  }
+
+  function findDuplicateSyncedOrder(orderInfo) {
+    const data = load();
+    if (!data || !Array.isArray(data.synced_orders) || data.synced_orders.length === 0) return null;
+    const o = orderInfo || {};
+    const orderId = String(o.order_id || "").trim().toUpperCase();
+    const fingerprint = o.fingerprint || computeOrderFingerprint(o);
+
+    return data.synced_orders.find((rec) => {
+      if (!rec) return false;
+      const recId = String(rec.order_id || "").trim().toUpperCase();
+      if (orderId && recId && orderId === recId) return true;
+      if (fingerprint && rec.fingerprint && fingerprint === rec.fingerprint) return true;
+      return false;
+    }) || null;
+  }
+
+  function getSyncedOrders() {
+    const data = load();
+    if (!data || !Array.isArray(data.synced_orders)) return [];
+    return data.synced_orders.slice().sort((a, b) => String(b.synced_at || "").localeCompare(String(a.synced_at || "")));
+  }
+
+  function shouldShowDailyOrderPrompt() {
+    const raw = getStorage().getItem(PROMPT_DISMISSED_KEY);
+    if (!raw) return true;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || ts <= 0) return true;
+    return (Date.now() - ts) >= DAY_MS;
+  }
+
+  function markDailyOrderPromptHandled() {
+    getStorage().setItem(PROMPT_DISMISSED_KEY, String(Date.now()));
+  }
+
+  function importBillItems(storeName, billDate, totalAmount, items, orderMeta) {
     const data = requireData();
+    if (!Array.isArray(data.synced_orders)) data.synced_orders = [];
     const userName = getCurrentUserName();
     const ts = nowIso();
     const cleanStore = (storeName || "Store").trim();
     const cleanDate = billDate || ts.slice(0, 10);
+    const meta = orderMeta || {};
+    const orderId = String(meta.order_id || "").trim().toUpperCase();
+    const allNamedItems = (items || []).filter((it) => it && it.name && String(it.name).trim());
+    const fingerprint = meta.fingerprint || computeOrderFingerprint({
+      store_name: cleanStore,
+      bill_date: cleanDate,
+      total_amount: totalAmount,
+      items: allNamedItems
+    });
+
+    if (!meta.force) {
+      const existing = findDuplicateSyncedOrder({
+        store_name: cleanStore,
+        bill_date: cleanDate,
+        total_amount: totalAmount,
+        items: allNamedItems,
+        order_id: orderId,
+        fingerprint: fingerprint
+      });
+      if (existing) {
+        return { duplicate: true, existing: existing, updated: [], created: [] };
+      }
+    }
+
+    const selectedItems = allNamedItems.filter((it) => it.selected !== false);
     const updated = [];
     const created = [];
 
-    (items || []).forEach((it) => {
+    selectedItems.forEach((it) => {
       const name = (it.name || "").trim();
       if (!name) return;
       const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
@@ -892,14 +984,32 @@
       }
     });
 
+    const orderRecord = {
+      id: makeId("ord"),
+      order_id: orderId,
+      fingerprint: fingerprint,
+      store_name: cleanStore,
+      bill_date: cleanDate,
+      total_amount: Number(totalAmount || 0),
+      item_count: selectedItems.length,
+      synced_by: userName,
+      synced_at: ts,
+      updated_at: ts
+    };
+    data.synced_orders.unshift(orderRecord);
+    if (data.synced_orders.length > 500) {
+      data.synced_orders = data.synced_orders.slice(0, 500);
+    }
+
+    const idSuffix = orderId ? ` (#${orderId})` : "";
     appendActivity(
       data,
       userName,
       "bill_uploaded",
-      `${userName} imported ${cleanStore} bill (₹${Number(totalAmount || 0).toFixed(1)}): ${(items || []).length} items logged & restocked.`
+      `${userName} synced ${cleanStore}${idSuffix} (₹${Number(totalAmount || 0).toFixed(1)}): ${selectedItems.length} item(s) added/restocked.`
     );
     save(data);
-    return { updated, created };
+    return { duplicate: false, order_record: orderRecord, updated, created };
   }
 
   function getPriceRadar(searchQuery) {
@@ -1163,6 +1273,25 @@
     const activityMerged = mergeTimestampedCollection(local.activity_log, remote.activity_log, {});
     activityMerged.sort((a, b) => (b.updated_at || b.created_at || "").localeCompare(a.updated_at || a.created_at || ""));
 
+    // Deduplicate synced_orders by order_id, fingerprint, or id so cross-device duplicates stay blocked
+    const seenOrderKeys = new Set();
+    const mergedOrders = [];
+    const combinedOrders = [...(local.synced_orders || []), ...(remote.synced_orders || [])]
+      .sort((a, b) => String(b.synced_at || b.updated_at || "").localeCompare(String(a.synced_at || a.updated_at || "")));
+    combinedOrders.forEach((ord) => {
+      if (!ord) return;
+      const oid = String(ord.order_id || "").trim().toUpperCase();
+      const fp = String(ord.fingerprint || "").trim();
+      const idKey = ord.id ? `id:${ord.id}` : "";
+      if ((oid && seenOrderKeys.has(`oid:${oid}`)) || (fp && seenOrderKeys.has(`fp:${fp}`)) || (idKey && seenOrderKeys.has(idKey))) {
+        return;
+      }
+      if (oid) seenOrderKeys.add(`oid:${oid}`);
+      if (fp) seenOrderKeys.add(`fp:${fp}`);
+      if (idKey) seenOrderKeys.add(idKey);
+      mergedOrders.push(ord);
+    });
+
     return {
       schema_version: "2.0",
       updated_at: nowIso(),
@@ -1173,6 +1302,7 @@
       inventory: mergeTimestampedCollection(local.inventory, remote.inventory, tombstones.inventory),
       shopping_list: mergeTimestampedCollection(local.shopping_list, remote.shopping_list, tombstones.shopping_list),
       price_history: mergeTimestampedCollection(local.price_history, remote.price_history, {}),
+      synced_orders: mergedOrders.slice(0, 500),
       activity_log: activityMerged.slice(0, 100),
       deleted_ids: tombstones,
       settings: localNewer ? local.settings : remote.settings
@@ -1226,6 +1356,11 @@
     toggleShoppingBought,
     deleteShoppingItem,
     importBillItems,
+    computeOrderFingerprint,
+    findDuplicateSyncedOrder,
+    getSyncedOrders,
+    shouldShowDailyOrderPrompt,
+    markDailyOrderPromptHandled,
     getPriceRadar,
     autoEnrichOffline,
     exportBackupJSON,

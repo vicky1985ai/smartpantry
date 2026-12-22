@@ -245,6 +245,25 @@
 
     <!-- ================= VIEW 1: PANTRY / INVENTORY ================= -->
     <section id="view-pantry" class="tab-view block space-y-5">
+      <!-- Daily 24-Hour Order Sync Check-In Banner -->
+      <div id="banner-daily-order-sync" class="hidden bg-gradient-to-r from-brand-50 via-emerald-50 to-teal-50 border border-brand-200 rounded-2xl p-3.5 sm:p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-start space-x-2.5">
+          <span class="text-xl shrink-0">🛍️</span>
+          <div>
+            <p class="text-xs sm:text-sm font-extrabold text-slate-900">Ordered from Zepto, Instamart, Blinkit, Amazon, Flipkart, JioMart, or BigBasket in the last 24 hours?</p>
+            <p class="text-[11px] text-slate-600 mt-0.5">Sync your PDF invoice or order screenshot in seconds — duplicates are blocked automatically.</p>
+          </div>
+        </div>
+        <div class="flex items-center space-x-2 shrink-0">
+          <button type="button" onclick="openOrderSyncHub()" class="px-3.5 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-sm transition whitespace-nowrap">
+            Tap to Sync Order
+          </button>
+          <button type="button" onclick="dismissDailyOrderBanner()" class="px-3 py-2 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl text-xs font-semibold transition whitespace-nowrap">
+            Dismiss Today
+          </button>
+        </div>
+      </div>
+
       <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <!-- Search Bar with 1-tap Clear Button -->
         <div class="relative flex-1 max-w-md">
@@ -258,6 +277,10 @@
         </div>
 
         <div class="flex items-center space-x-2">
+          <button type="button" onclick="openOrderSyncHub()" class="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-3.5 py-2.5 bg-white hover:bg-emerald-50 text-brand-700 border border-brand-200 rounded-xl text-sm font-semibold shadow-sm transition">
+            <i data-lucide="receipt" class="w-4 h-4"></i>
+            <span>Sync Order</span>
+          </button>
           <button onclick="openAddItemModal()" class="flex-1 sm:flex-none flex items-center justify-center space-x-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold shadow-md shadow-brand-600/20 transition">
             <i data-lucide="plus-circle" class="w-4 h-4"></i>
             <span>Add Item</span>
@@ -337,42 +360,47 @@
             <i data-lucide="scan-line" class="w-6 h-6"></i>
           </div>
           <div>
-            <h2 class="text-base font-bold text-slate-900">On-Device Receipt Scanner (100% Free)</h2>
-            <p class="text-xs text-slate-500">Supports Blinkit, Zepto, Instamart, JioMart, BigBasket, DMart &amp; kirana bills — runs privately inside your phone.</p>
+            <h2 class="text-base font-bold text-slate-900">On-Device Order &amp; Invoice Sync (100% Free)</h2>
+            <p class="text-xs text-slate-500">Supports Zepto, Instamart, Blinkit, Amazon, Flipkart, JioMart, BigBasket, DMart &amp; kirana PDFs or screenshots — runs privately inside your phone.</p>
           </div>
         </div>
 
         <div id="dropzone" onclick="triggerFileInput()"
           class="border-2 border-dashed border-slate-300 hover:border-brand-500 bg-slate-50 hover:bg-brand-50/30 rounded-2xl p-7 text-center cursor-pointer transition flex flex-col items-center justify-center space-y-2.5">
           <div class="w-12 h-12 rounded-full bg-white shadow-sm flex items-center justify-center text-brand-600 border border-slate-200">
-            <i data-lucide="camera" class="w-6 h-6"></i>
+            <i data-lucide="file-up" class="w-6 h-6"></i>
           </div>
           <div>
-            <p class="text-sm font-bold text-slate-800">Take Photo or Upload Bill Screenshot</p>
-            <p class="text-xs text-slate-500 mt-0.5">No images ever leave your device</p>
+            <p class="text-sm font-bold text-slate-800">Upload PDF Invoice, Screenshot, or Take Photo</p>
+            <p class="text-xs text-slate-500 mt-0.5">Duplicate orders are automatically blocked across your family • No files leave your device</p>
           </div>
           <span class="text-[11px] font-semibold text-brand-700 bg-brand-100/70 px-2.5 py-1 rounded-full">
-            Zero-Cost On-Device OCR (Tesseract.js)
+            Offline PDF Reader (pdf.js) + OCR (Tesseract.js)
           </span>
-          <input type="file" id="bill-file-input" accept="image/*" capture="environment" class="hidden" onchange="handleBillUpload(event)" />
+          <input type="file" id="bill-file-input" accept="image/*,application/pdf,.pdf" class="hidden" onchange="handleBillUpload(event)" />
+        </div>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span>💡 <b>Fastest Shortcut:</b> In any shopping app or Gmail order invoice, tap <b>Share → SmartPantry</b> to jump straight to the confirmation popup.</span>
+          <button type="button" onclick="openOrderSyncHub()" class="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 text-brand-700 rounded-lg font-bold whitespace-nowrap">View Synced Orders</button>
         </div>
 
         <!-- Optional quick paste receipt text -->
         <details class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
-          <summary class="font-bold text-slate-700 cursor-pointer">Or paste / type receipt text directly</summary>
+          <summary class="font-bold text-slate-700 cursor-pointer">Or paste / type order summary text directly</summary>
           <div class="mt-2.5 space-y-2">
-            <textarea id="bill-paste-text" rows="4" placeholder="Example:&#10;DMart&#10;Tata Sampann Toor Dal 1kg 175&#10;Fortune Mustard Oil 1L 145&#10;Total 320"
+            <textarea id="bill-paste-text" rows="4" placeholder="Example:&#10;Zepto&#10;Order ID: ZEP-482910&#10;Amul Taaza Milk 1L 54&#10;Tata Sampann Toor Dal 1kg 175&#10;Total 229"
               class="w-full p-2.5 border border-slate-200 rounded-xl text-xs bg-white font-mono"></textarea>
             <button type="button" onclick="parsePastedReceipt()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold">
-              Extract Items from Text
+              Check &amp; Extract Order
             </button>
           </div>
         </details>
 
         <div id="scan-loading" class="hidden text-center py-8 space-y-3">
           <div class="inline-block w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full animate-spin"></div>
-          <p class="text-sm font-bold text-slate-800">Reading receipt inside your device...</p>
-          <p id="scan-progress-text" class="text-xs text-slate-500">Initializing offline OCR engine...</p>
+          <p class="text-sm font-bold text-slate-800">Reading invoice / receipt inside your device...</p>
+          <p id="scan-progress-text" class="text-xs text-slate-500">Initializing on-device reader...</p>
         </div>
 
         <!-- Editable Scan Preview Table -->
@@ -454,6 +482,22 @@
 
         <div id="non-admin-notice" class="hidden bg-amber-50 border border-amber-200 text-amber-900 text-xs px-3 py-2 rounded-xl font-medium">
           ℹ️ Only the <b>Family Admin</b> can add or remove users or delete the family account.
+        </div>
+
+        <!-- 1-Tap WhatsApp Family Invite Bar -->
+        <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="text-xs text-emerald-950">
+            <p class="font-bold">Invite your spouse or family members in 1 tap</p>
+            <p class="text-[11px] text-emerald-800">Sends the SmartPantry link + simple 2-step join instructions.</p>
+          </div>
+          <div class="flex items-center space-x-2 shrink-0">
+            <button type="button" onclick="shareInviteWhatsApp()" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center space-x-1.5 whitespace-nowrap">
+              <span>📲 Share on WhatsApp</span>
+            </button>
+            <button type="button" onclick="copyAppInviteLink()" id="btn-copy-app-link" class="px-3 py-2 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition whitespace-nowrap">
+              📋 Copy Link
+            </button>
+          </div>
         </div>
 
         <div id="family-members-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
@@ -907,6 +951,125 @@
       <div class="pt-2 flex justify-end space-x-2">
         <button onclick="closeAddMemberModal()" class="px-3 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
         <button onclick="submitNewMember()" class="px-4 py-2 bg-brand-600 text-white rounded-xl text-xs font-bold">Add Member</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: 24H ORDER SYNC HUB ================= -->
+  <div id="modal-order-sync-hub" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="text-base font-extrabold text-slate-900">🛍️ Sync Recent Order (Last 24 Hours)</h3>
+          <p class="text-[11px] text-slate-500">Pick how you want to load your order — duplicates are blocked automatically.</p>
+        </div>
+        <button type="button" onclick="closeOrderSyncHub()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+
+      <!-- Supported Store Badges -->
+      <div class="flex flex-wrap gap-1.5 text-[10px] font-bold">
+        <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">Zepto</span>
+        <span class="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800">Swiggy Instamart</span>
+        <span class="px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-900">Blinkit</span>
+        <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Amazon</span>
+        <span class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Flipkart</span>
+        <span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">JioMart</span>
+        <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">BigBasket</span>
+      </div>
+
+      <!-- Option A: Upload PDF Invoice or Screenshot -->
+      <div onclick="document.getElementById('hub-order-file-input').click()"
+        class="border-2 border-dashed border-brand-300 hover:border-brand-500 bg-brand-50/40 rounded-2xl p-4 text-center cursor-pointer transition space-y-1">
+        <p class="text-sm font-extrabold text-brand-800">📄 Upload PDF Invoice or Order Screenshot</p>
+        <p class="text-[11px] text-slate-600">Works for invoices from Gmail, Downloads, Gallery, or Camera (100% offline &amp; private)</p>
+        <input type="file" id="hub-order-file-input" accept="image/*,application/pdf,.pdf" class="hidden" onchange="handleOrderFileInput(event)" />
+      </div>
+
+      <div id="hub-scan-loading" class="hidden text-center py-4 space-y-2 bg-slate-50 rounded-xl border border-slate-200">
+        <div class="inline-block w-6 h-6 border-4 border-brand-500 border-t-transparent rounded-full animate-spin"></div>
+        <p id="hub-scan-progress-text" class="text-xs font-bold text-slate-700">Reading invoice on your device...</p>
+      </div>
+
+      <!-- Option B: Direct Android Share Shortcut Info -->
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] text-slate-600">
+        📲 <b>Fastest on Android:</b> When viewing an order invoice in Zepto, Amazon, Flipkart, Blinkit, Instamart, JioMart, BigBasket, or Gmail, tap <b>Share → SmartPantry</b> to open the confirmation popup directly!
+      </div>
+
+      <!-- Option C: Paste Order Summary Text -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-xs font-bold text-slate-700">
+          <span>📋 Or Paste Order Summary Text</span>
+          <button type="button" onclick="pasteClipboardToOrderHub()" class="text-brand-700 hover:underline text-[11px] font-bold">Paste from Clipboard</button>
+        </div>
+        <textarea id="hub-paste-text" rows="3" placeholder="Paste email or app order summary text here..."
+          class="w-full p-2.5 border border-slate-200 rounded-xl text-xs font-mono bg-white"></textarea>
+        <button type="button" onclick="parseOrderHubText()" class="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition">
+          Extract &amp; Check Order
+        </button>
+      </div>
+
+      <!-- Recently Synced Orders (Duplicate Lock History) -->
+      <details class="border-t border-slate-100 pt-3 text-xs">
+        <summary class="font-bold text-slate-600 cursor-pointer">🔒 Recently Synced Orders (Duplicate Lock List)</summary>
+        <div id="hub-synced-orders-list" class="mt-2 space-y-1.5 max-h-40 overflow-y-auto"></div>
+      </details>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: MAY I SYNCHRONIZE? CONFIRMATION POPUP ================= -->
+  <div id="modal-confirm-order-sync" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl space-y-4 border border-slate-200 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between border-b border-slate-100 pb-3 gap-2">
+        <div>
+          <h3 id="confirm-order-title" class="text-base font-extrabold text-slate-900">🛒 New Order Detected</h3>
+          <p id="confirm-order-subtitle" class="text-xs text-slate-600 mt-0.5">May I synchronize these purchased items into your pantry?</p>
+        </div>
+        <button type="button" onclick="closeConfirmOrderModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+
+      <!-- Duplicate Order Warning Banner -->
+      <div id="order-dup-warning" class="hidden bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-950 space-y-1">
+        <p class="font-extrabold">⚠️ Already Synchronized — Blocked to Avoid Double Counting!</p>
+        <p id="order-dup-warning-text" class="text-[11px] text-amber-900"></p>
+      </div>
+
+      <!-- Editable Order Metadata -->
+      <div class="grid grid-cols-2 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs font-semibold">
+        <div>
+          <label class="block text-[10px] uppercase text-slate-400 mb-0.5">Store / App</label>
+          <input type="text" id="confirm-order-store" oninput="recheckConfirmOrderDuplicate()" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-xs font-bold" />
+        </div>
+        <div>
+          <label class="block text-[10px] uppercase text-slate-400 mb-0.5">Order ID (Duplicate Lock)</label>
+          <input type="text" id="confirm-order-id" oninput="recheckConfirmOrderDuplicate()" placeholder="Auto-detected or optional" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-xs font-mono" />
+        </div>
+        <div>
+          <label class="block text-[10px] uppercase text-slate-400 mb-0.5">Bill Date</label>
+          <input type="date" id="confirm-order-date" oninput="recheckConfirmOrderDuplicate()" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-xs font-bold" />
+        </div>
+        <div>
+          <label class="block text-[10px] uppercase text-slate-400 mb-0.5">Total Amount (₹)</label>
+          <input type="number" step="0.1" id="confirm-order-total" oninput="recheckConfirmOrderDuplicate()" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-xs font-bold text-brand-700" />
+        </div>
+      </div>
+
+      <!-- Per-Item Checklist -->
+      <div class="border border-slate-200 rounded-xl overflow-hidden">
+        <div class="p-2.5 bg-slate-100 text-xs font-bold text-slate-600 flex items-center justify-between">
+          <span>ITEMS (<span id="confirm-order-count">0</span> selected)</span>
+          <button type="button" onclick="addConfirmOrderBlankRow()" class="text-brand-700 hover:underline font-bold">+ Add Item</button>
+        </div>
+        <div id="confirm-order-items-list" class="divide-y divide-slate-100 max-h-72 overflow-y-auto p-2 space-y-2"></div>
+      </div>
+
+      <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+        <button type="button" onclick="closeConfirmOrderModal()" class="px-4 py-2.5 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl text-xs font-bold transition">
+          Skip / Not Now
+        </button>
+        <button type="button" id="btn-confirm-order-sync" onclick="confirmOrderSyncModal()" class="px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-md shadow-brand-600/20 transition flex items-center space-x-1.5">
+          <i data-lucide="check-check" class="w-4 h-4"></i>
+          <span>Yes, Sync Selected Items</span>
+        </button>
       </div>
     </div>
   </div>

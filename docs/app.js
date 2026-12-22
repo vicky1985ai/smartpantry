@@ -15,6 +15,9 @@
   let autoSyncTimer = null;
   let lastLoggedSearchMiss = "";
   let pendingGoogleUser = null;
+  let pendingOrderDraft = null;
+  const APP_PUBLIC_URL = "https://vicky1985ai.github.io/smartpantry/";
+  const SHARED_INBOX_CACHE = "smartpantry-shared-inbox";
 
   function escapeHtml(str) {
     return String(str == null ? "" : str)
@@ -90,6 +93,7 @@
       if (typeof PantryAnalytics !== "undefined") {
         PantryAnalytics.flushQueue();
       }
+      checkIncomingSharedOrder();
     }
 
     window.addEventListener("online", () => {
@@ -235,6 +239,7 @@
     renderPriceRadar();
     renderFamilySection();
     renderActivityLog();
+    updateDailyOrderBanner();
     refreshIcons();
   }
 
@@ -887,24 +892,368 @@
     document.getElementById("scan-result").classList.add("hidden");
 
     try {
-      const draft = await BillOCR.scanBillImage(file, (msg) => {
+      const draft = await BillOCR.scanBillFile(file, (msg) => {
         document.getElementById("scan-progress-text").textContent = msg;
       });
-      showBillPreview(draft);
+      openConfirmOrderModal(draft);
     } catch (err) {
       alert("Scan message: " + err.message);
-      document.getElementById("dropzone").classList.remove("hidden");
     } finally {
       document.getElementById("scan-loading").classList.add("hidden");
+      document.getElementById("dropzone").classList.remove("hidden");
       event.target.value = "";
     }
   };
 
   window.parsePastedReceipt = function () {
     const txt = document.getElementById("bill-paste-text").value;
-    if (!txt.trim()) return alert("Paste or type receipt text first.");
+    if (!txt.trim()) return alert("Paste or type order summary text first.");
     const draft = BillOCR.parseReceiptText(txt);
-    showBillPreview(draft);
+    openConfirmOrderModal(draft);
+  };
+
+  // ----------------- 24H ORDER SYNC HUB & CONFIRMATION MODAL -----------------
+  function updateDailyOrderBanner() {
+    const banner = document.getElementById("banner-daily-order-sync");
+    if (!banner) return;
+    const show = PantryStore.shouldShowDailyOrderPrompt();
+    banner.classList.toggle("hidden", !show);
+  }
+
+  window.dismissDailyOrderBanner = function () {
+    PantryStore.markDailyOrderPromptHandled();
+    updateDailyOrderBanner();
+  };
+
+  window.openOrderSyncHub = function () {
+    const pasteEl = document.getElementById("hub-paste-text");
+    if (pasteEl) pasteEl.value = "";
+    renderRecentlySyncedOrders();
+    document.getElementById("modal-order-sync-hub").classList.remove("hidden");
+    refreshIcons();
+  };
+
+  window.closeOrderSyncHub = function () {
+    document.getElementById("modal-order-sync-hub").classList.add("hidden");
+  };
+
+  function renderRecentlySyncedOrders() {
+    const el = document.getElementById("hub-synced-orders-list");
+    if (!el) return;
+    const orders = PantryStore.getSyncedOrders();
+    if (!orders || orders.length === 0) {
+      el.innerHTML = `<p class="text-[11px] text-slate-400 italic py-2">No orders synced yet.</p>`;
+      return;
+    }
+    el.innerHTML = orders.slice(0, 20).map((ord) => `
+      <div class="bg-slate-50 border border-slate-200 rounded-lg p-2 flex items-center justify-between gap-2 text-[11px]">
+        <div class="min-w-0">
+          <p class="font-bold text-slate-800 truncate">${escapeHtml(ord.store_name)} ${ord.order_id ? `• #${escapeHtml(ord.order_id)}` : ""}</p>
+          <p class="text-[10px] text-slate-500">${escapeHtml(ord.bill_date)} • ${escapeHtml(ord.item_count || 0)} items • by ${escapeHtml(ord.synced_by || "Member")}</p>
+        </div>
+        <span class="font-extrabold text-brand-700 shrink-0">₹${escapeHtml(ord.total_amount || 0)}</span>
+      </div>
+    `).join("");
+  }
+
+  window.handleOrderFileInput = async function (event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const loader = document.getElementById("hub-scan-loading");
+    const prog = document.getElementById("hub-scan-progress-text");
+    if (loader) loader.classList.remove("hidden");
+    try {
+      const draft = await BillOCR.scanBillFile(file, (msg) => {
+        if (prog) prog.textContent = msg;
+      });
+      closeOrderSyncHub();
+      openConfirmOrderModal(draft);
+    } catch (err) {
+      alert("Could not read invoice/screenshot: " + err.message);
+    } finally {
+      if (loader) loader.classList.add("hidden");
+      event.target.value = "";
+    }
+  };
+
+  window.pasteClipboardToOrderHub = async function () {
+    const ta = document.getElementById("hub-paste-text");
+    if (!ta) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        const txt = await navigator.clipboard.readText();
+        if (txt) {
+          ta.value = txt;
+          return;
+        }
+      }
+      ta.focus();
+      alert("Please press and hold (or Ctrl+V) inside the text box to paste your order summary.");
+    } catch (e) {
+      ta.focus();
+      alert("Please paste directly into the text box (Ctrl+V or long-press → Paste).");
+    }
+  };
+
+  window.parseOrderHubText = function () {
+    const txt = (document.getElementById("hub-paste-text").value || "").trim();
+    if (!txt) return alert("Please paste your order summary text first.");
+    const draft = BillOCR.parseReceiptText(txt);
+    closeOrderSyncHub();
+    openConfirmOrderModal(draft);
+  };
+
+  async function checkIncomingSharedOrder() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("shared") !== "1") return;
+
+    // Clean URL immediately so refreshing doesn't reopen the prompt
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    if (typeof caches === "undefined") return;
+    try {
+      const inbox = await caches.open(SHARED_INBOX_CACHE);
+      const metaResp = await inbox.match("/_shared_meta.json");
+      if (!metaResp) return;
+      const meta = await metaResp.json();
+      let draft = null;
+
+      if (meta.hasFile) {
+        const fileResp = await inbox.match("/_shared_file");
+        if (fileResp) {
+          const blob = await fileResp.blob();
+          const sharedFile = new File([blob], meta.fileName || "shared-receipt", {
+            type: meta.fileType || blob.type || "application/octet-stream"
+          });
+          alert("Reading shared order invoice/screenshot inside your device...");
+          draft = await BillOCR.scanBillFile(sharedFile, () => {});
+        }
+      }
+
+      if (!draft) {
+        const combinedText = [meta.title, meta.text, meta.url].filter(Boolean).join("\n");
+        if (combinedText.trim()) {
+          draft = BillOCR.parseReceiptText(combinedText);
+        }
+      }
+
+      await inbox.delete("/_shared_meta.json");
+      await inbox.delete("/_shared_file");
+
+      if (draft) {
+        openConfirmOrderModal(draft);
+      }
+    } catch (err) {
+      alert("Could not read shared order: " + err.message);
+    }
+  }
+
+  function findExistingInventoryMatch(itemName) {
+    const data = PantryStore.load();
+    const nm = String(itemName || "").trim().toLowerCase();
+    if (!data || !nm) return null;
+    return (data.inventory || []).find(
+      (x) => x.name.toLowerCase() === nm || x.name.toLowerCase().includes(nm) || nm.includes(x.name.toLowerCase())
+    ) || null;
+  }
+
+  window.openConfirmOrderModal = function (draft) {
+    const today = new Date().toISOString().slice(0, 10);
+    pendingOrderDraft = draft
+      ? JSON.parse(JSON.stringify(draft))
+      : { store_name: "Local Store", order_id: "", bill_date: today, total_amount: 0, items: [] };
+
+    if (!Array.isArray(pendingOrderDraft.items) || pendingOrderDraft.items.length === 0) {
+      pendingOrderDraft.items = [
+        { name: "", brand: "", category: "Grains & Dals", quantity: 1, unit: "kg", price_paid: 0, selected: true }
+      ];
+    } else {
+      pendingOrderDraft.items.forEach((it) => {
+        if (it.selected === undefined) it.selected = true;
+      });
+    }
+
+    document.getElementById("confirm-order-store").value = pendingOrderDraft.store_name || "Local Store";
+    document.getElementById("confirm-order-id").value = pendingOrderDraft.order_id || "";
+    document.getElementById("confirm-order-date").value = pendingOrderDraft.bill_date || today;
+    document.getElementById("confirm-order-total").value = pendingOrderDraft.total_amount || 0;
+
+    const storeLabel = pendingOrderDraft.store_name || "Store";
+    const idLabel = pendingOrderDraft.order_id ? ` (#${pendingOrderDraft.order_id})` : "";
+    document.getElementById("confirm-order-title").textContent = `🛒 Order from ${storeLabel}${idLabel}`;
+    document.getElementById("confirm-order-subtitle").textContent =
+      `You purchased the following items from ${storeLabel}. May I synchronize them into your pantry?`;
+
+    renderConfirmOrderItems();
+    recheckConfirmOrderDuplicate();
+    document.getElementById("modal-confirm-order-sync").classList.remove("hidden");
+    refreshIcons();
+  };
+
+  window.closeConfirmOrderModal = function () {
+    pendingOrderDraft = null;
+    document.getElementById("modal-confirm-order-sync").classList.add("hidden");
+  };
+
+  window.recheckConfirmOrderDuplicate = function () {
+    if (!pendingOrderDraft) return;
+    const storeName = document.getElementById("confirm-order-store").value.trim();
+    const orderId = document.getElementById("confirm-order-id").value.trim().toUpperCase();
+    const billDate = document.getElementById("confirm-order-date").value;
+    const totalAmt = parseFloat(document.getElementById("confirm-order-total").value) || 0;
+
+    pendingOrderDraft.store_name = storeName;
+    pendingOrderDraft.order_id = orderId;
+    pendingOrderDraft.bill_date = billDate;
+    pendingOrderDraft.total_amount = totalAmt;
+
+    const fp = PantryStore.computeOrderFingerprint({
+      store_name: storeName,
+      bill_date: billDate,
+      total_amount: totalAmt,
+      items: pendingOrderDraft.items
+    });
+    pendingOrderDraft.fingerprint = fp;
+
+    const dup = PantryStore.findDuplicateSyncedOrder({
+      store_name: storeName,
+      order_id: orderId,
+      bill_date: billDate,
+      total_amount: totalAmt,
+      items: pendingOrderDraft.items,
+      fingerprint: fp
+    });
+
+    const warn = document.getElementById("order-dup-warning");
+    const warnText = document.getElementById("order-dup-warning-text");
+    const syncBtn = document.getElementById("btn-confirm-order-sync");
+
+    if (dup) {
+      warn.classList.remove("hidden");
+      const when = dup.synced_at ? dup.synced_at.replace("T", " ").slice(0, 16) : dup.bill_date;
+      warnText.textContent = `This ${dup.store_name} order${dup.order_id ? ` (#${dup.order_id})` : ""} (₹${dup.total_amount || 0}) was already synced by ${dup.synced_by || "a family member"} on ${when}. Blocked to prevent double-adding stock.`;
+      syncBtn.disabled = true;
+      syncBtn.classList.add("opacity-40", "cursor-not-allowed");
+    } else {
+      warn.classList.add("hidden");
+      syncBtn.disabled = false;
+      syncBtn.classList.remove("opacity-40", "cursor-not-allowed");
+    }
+  };
+
+  function renderConfirmOrderItems() {
+    const list = document.getElementById("confirm-order-items-list");
+    if (!list || !pendingOrderDraft) return;
+    const items = pendingOrderDraft.items || [];
+    const selectedCount = items.filter((it) => it.selected !== false && it.name && it.name.trim()).length;
+    document.getElementById("confirm-order-count").textContent = selectedCount;
+
+    list.innerHTML = items.map((it, idx) => {
+      const checked = it.selected !== false ? "checked" : "";
+      const match = findExistingInventoryMatch(it.name);
+      const matchBadge = it.name && it.name.trim()
+        ? (match
+          ? `<span class="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full">Restocks existing</span>`
+          : `<span class="text-[9px] font-bold text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded-full">New item</span>`)
+        : "";
+      return `
+        <div class="bg-slate-50 p-2 rounded-xl text-xs space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <label class="flex items-center space-x-2 flex-1 min-w-0">
+              <input type="checkbox" ${checked} onchange="toggleConfirmOrderItem(${idx}, this.checked)" class="rounded text-brand-600 w-4 h-4 shrink-0" />
+              <input type="text" value="${escapeHtml(it.name)}" onchange="updateConfirmOrderItemField(${idx}, 'name', this.value)" placeholder="Item name" class="flex-1 min-w-0 px-2 py-1 border border-slate-200 rounded-lg bg-white font-semibold" />
+            </label>
+            <button type="button" onclick="removeConfirmOrderRow(${idx})" class="text-rose-500 hover:text-rose-700 px-1 font-bold">✕</button>
+          </div>
+          <div class="flex items-center justify-between gap-1.5 pl-6">
+            <div class="flex items-center space-x-1.5">
+              <input type="number" step="0.1" value="${escapeHtml(it.quantity)}" onchange="updateConfirmOrderItemField(${idx}, 'quantity', this.value)" class="w-16 px-2 py-1 border border-slate-200 rounded-lg bg-white text-center" />
+              <input type="text" value="${escapeHtml(it.unit)}" onchange="updateConfirmOrderItemField(${idx}, 'unit', this.value)" class="w-14 px-2 py-1 border border-slate-200 rounded-lg bg-white text-center" />
+              <input type="number" step="0.1" value="${escapeHtml(it.price_paid)}" onchange="updateConfirmOrderItemField(${idx}, 'price_paid', this.value)" placeholder="₹" class="w-20 px-2 py-1 border border-slate-200 rounded-lg bg-white font-bold text-right" />
+            </div>
+            ${matchBadge}
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  window.toggleConfirmOrderItem = function (idx, checked) {
+    if (!pendingOrderDraft || !pendingOrderDraft.items[idx]) return;
+    pendingOrderDraft.items[idx].selected = Boolean(checked);
+    const selectedCount = pendingOrderDraft.items.filter((it) => it.selected !== false && it.name && it.name.trim()).length;
+    document.getElementById("confirm-order-count").textContent = selectedCount;
+  };
+
+  window.updateConfirmOrderItemField = function (idx, field, val) {
+    if (!pendingOrderDraft || !pendingOrderDraft.items[idx]) return;
+    if (field === "quantity" || field === "price_paid") {
+      pendingOrderDraft.items[idx][field] = parseFloat(val) || 0;
+    } else {
+      pendingOrderDraft.items[idx][field] = val;
+    }
+    renderConfirmOrderItems();
+    recheckConfirmOrderDuplicate();
+  };
+
+  window.addConfirmOrderBlankRow = function () {
+    if (!pendingOrderDraft) return;
+    pendingOrderDraft.items.push({ name: "", brand: "", category: "Grains & Dals", quantity: 1, unit: "kg", price_paid: 0, selected: true });
+    renderConfirmOrderItems();
+  };
+
+  window.removeConfirmOrderRow = function (idx) {
+    if (!pendingOrderDraft) return;
+    pendingOrderDraft.items.splice(idx, 1);
+    renderConfirmOrderItems();
+    recheckConfirmOrderDuplicate();
+  };
+
+  window.confirmOrderSyncModal = function () {
+    if (!pendingOrderDraft) return;
+    const storeName = document.getElementById("confirm-order-store").value.trim() || "Local Store";
+    const orderId = document.getElementById("confirm-order-id").value.trim().toUpperCase();
+    const billDate = document.getElementById("confirm-order-date").value || new Date().toISOString().slice(0, 10);
+    const totalAmt = parseFloat(document.getElementById("confirm-order-total").value) || 0;
+    const namedItems = (pendingOrderDraft.items || []).filter((x) => x.name && x.name.trim());
+    const selectedItems = namedItems.filter((x) => x.selected !== false);
+
+    if (selectedItems.length === 0) {
+      return alert("Please tick at least one valid item to synchronize.");
+    }
+
+    const res = PantryStore.importBillItems(storeName, billDate, totalAmt, namedItems, {
+      order_id: orderId
+    });
+
+    if (res.duplicate) {
+      recheckConfirmOrderDuplicate();
+      return;
+    }
+
+    selectedItems.forEach((it) => {
+      if (it.price_paid > 0) {
+        const up = it.quantity > 0 ? Math.round((it.price_paid / it.quantity) * 100) / 100 : it.price_paid;
+        PantryAnalytics.track("price_recorded", {
+          item_name: it.name,
+          category: it.category,
+          brand: it.brand || "",
+          store_name: storeName,
+          price_paid: it.price_paid,
+          unit_price: up,
+          unit: it.unit
+        });
+      }
+    });
+
+    PantryStore.markDailyOrderPromptHandled();
+    closeConfirmOrderModal();
+    renderAll();
+    switchTab("pantry");
+    scheduleBackgroundSync();
+    alert(`Synchronized ${storeName} order! ${res.updated.length} restocked, ${res.created.length} newly added.`);
   };
 
   function showBillPreview(draft) {
@@ -1139,18 +1488,57 @@
         if (shareRes && shareRes.permissionId) {
           PantryStore.updateMemberPermission(member.id, shareRes.permissionId);
         }
-        alert(`${member.name} added & invited via Google Drive (${email})!`);
+        if (confirm(`${member.name} added & invited via Google Drive (${email})!\n\nOpen WhatsApp now to send them the SmartPantry app link?`)) {
+          window.shareInviteWhatsApp(member.name);
+        }
       } catch (err) {
         alert(`${member.name} added locally, but Drive share failed: ${err.message}`);
       }
     } else {
-      alert(`${member.name} added to your family account!`);
+      if (confirm(`${member.name} added to your family account!\n\nOpen WhatsApp now to send them the SmartPantry app link?`)) {
+        window.shareInviteWhatsApp(member.name);
+      }
     }
 
     closeAddMemberModal();
     renderFamilySection();
     renderActivityLog();
     scheduleBackgroundSync();
+  };
+
+  window.shareInviteWhatsApp = function (memberName) {
+    const data = PantryStore.load();
+    const famName = (data && data.family && data.family.name) || "our family";
+    const greeting = memberName ? `Hi ${memberName},` : "Hi,";
+    const msg =
+      `${greeting} I added you to *${famName}* on *SmartPantry*!\n\n` +
+      `1. Open this link: ${APP_PUBLIC_URL}\n` +
+      `2. Tap *Join Shared Family* -> Sign in with Google (tick the Google Drive box) -> pick *SmartPantry_Family.json* once.\n\n` +
+      `Tip: In Chrome tap *⋮ -> Install app / Add to Home screen* to use it like a phone app.`;
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(waUrl, "_blank", "noopener,noreferrer");
+  };
+
+  window.copyAppInviteLink = async function () {
+    const btn = document.getElementById("btn-copy-app-link");
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(APP_PUBLIC_URL);
+      } else {
+        const tmp = document.createElement("textarea");
+        tmp.value = APP_PUBLIC_URL;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand("copy");
+        document.body.removeChild(tmp);
+      }
+      if (btn) {
+        btn.textContent = "✅ Copied!";
+        setTimeout(() => { btn.textContent = "📋 Copy Link"; }, 2000);
+      }
+    } catch (e) {
+      prompt("Copy this SmartPantry link:", APP_PUBLIC_URL);
+    }
   };
 
   window.removeFamilyMember = async function (memberId) {
