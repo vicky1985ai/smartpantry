@@ -3,3 +3,13 @@ __pycache__/
 *.pyc
 .env
 uploads/bill_*
+android-twa/keystore/
+android-twa/local.properties
+android-twa/.gradle/
+android-twa/build/
+android-twa/app/build/
+android-twa/playstore-kit/*.aab
+android-twa/playstore-kit/*.apk
+*.jks
+*.keystore
+signing.properties

@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.smartpantry.app",
+      "sha256_cert_fingerprints": [
+        "00:31:37:9C:58:B0:D2:0B:17:AF:42:5F:6A:6E:B6:A9:E9:4D:4F:A2:CC:BE:8A:5D:31:85:15:74:A8:D8:DB:DE"
+      ]
+    }
+  }
+]

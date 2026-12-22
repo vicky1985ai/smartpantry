@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">SmartPantry</string>
+  <string name="launch_url" translatable="false">https://vicky1985ai.github.io/smartpantry/</string>
+  <string name="host_name" translatable="false">vicky1985ai.github.io</string>
+  <string name="asset_statements" translatable="false">[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://vicky1985ai.github.io\" } }]</string>
+  <string name="web_share_target" translatable="false">{\"action\":\"https://vicky1985ai.github.io/smartpantry/share-target\",\"method\":\"POST\",\"enctype\":\"multipart/form-data\",\"params\":{\"title\":\"title\",\"text\":\"text\",\"url\":\"url\",\"files\":[{\"name\":\"receipt\",\"accept\":[\"image/*\",\"application/pdf\",\".pdf\",\".png\",\".jpg\",\".jpeg\",\".webp\"]}]}}</string>
+</resources>
