@@ -878,6 +878,243 @@
     getStorage().setItem(PROMPT_DISMISSED_KEY, String(Date.now()));
   }
 
+  const BRAND_PATTERNS = [
+    { name: "Tata Sampann", regex: /\btata\s*sampann\b/i },
+    { name: "Mother Dairy", regex: /\bmother\s*dairy\b|^md\s+/i },
+    { name: "Aanchal Dairy", regex: /\baanchal(?:\s*dairy)?\b|^ad\s+(?=(?:paneer|ghee|milk|curd|dahi|butter|lassi|chaas))/i },
+    { name: "Brooke Bond", regex: /\bbrooke\s*bond\b/i },
+    { name: "Red Label", regex: /\b(?:red\s*label|rdlbl)\b/i },
+    { name: "Taj Mahal", regex: /\btaj\s*mahal\b/i },
+    { name: "Best Farms", regex: /\bbest\s*farms?\b/i },
+    { name: "Good Life", regex: /\b(?:good\s*life|good\s*lf)\b|^gl\s+(?=[a-z])/i },
+    { name: "Del Monte", regex: /\b(?:del\s*monte|dlmnt)\b/i },
+    { name: "Weikfield", regex: /\b(?:weikfield|wkfld)\b/i },
+    { name: "Aashirvaad", regex: /\b(?:aashirvaad|ashud|ashirvad)\b/i },
+    { name: "Patanjali", regex: /\b(?:patanjali|ptj)\b/i },
+    { name: "Mr Muscle", regex: /\b(?:mr\.?\s*muscle|mr\.?\s*mscle)\b/i },
+    { name: "Surf Excel", regex: /\bsurf\s*excel\b/i },
+    { name: "India Gate", regex: /\bindia\s*gate\b/i },
+    { name: "Organic Tattva", regex: /\borganic\s*tattva\b/i },
+    { name: "24 Mantra", regex: /\b24\s*mantra\b/i },
+    { name: "BB Royal", regex: /\bbb\s*royal\b/i },
+    { name: "BB Popular", regex: /\bbb\s*popular\b/i },
+    { name: "Lifegood", regex: /\blifegood\b/i },
+    { name: "Tata", regex: /\btata\b/i },
+    { name: "Fortune", regex: /\bfortune\b/i },
+    { name: "Dhara", regex: /\bdhara\b/i },
+    { name: "Saffola", regex: /\bsaffola\b/i },
+    { name: "Amul", regex: /\bamul\b/i },
+    { name: "Kissan", regex: /\bkissan\b/i },
+    { name: "Colgate", regex: /\bcolgate\b|^col\s+(?=[a-z])/i },
+    { name: "Odonil", regex: /\b(?:odonil|odnl)\b/i },
+    { name: "Wipro", regex: /\bwipro\b/i },
+    { name: "Harpic", regex: /\bharpic\b/i },
+    { name: "Ariel", regex: /\bariel\b/i },
+    { name: "Tide", regex: /\btide\b/i },
+    { name: "Vim", regex: /\bvim\b/i },
+    { name: "Dettol", regex: /\bdettol\b/i },
+    { name: "Savlon", regex: /\bsavlon\b/i },
+    { name: "Dabur", regex: /\bdabur\b/i },
+    { name: "Himalaya", regex: /\bhimalaya\b/i },
+    { name: "Haldiram", regex: /\bhaldiram(?:'s|s)?\b/i },
+    { name: "Britannia", regex: /\bbritannia\b/i },
+    { name: "Parle", regex: /\bparle\b/i },
+    { name: "Maggi", regex: /\bmaggi\b/i },
+    { name: "Nestle", regex: /\bnestle\b/i },
+    { name: "Daawat", regex: /\bdaawat\b/i },
+    { name: "Kohinoor", regex: /\bkohinoor\b/i },
+    { name: "MDH", regex: /\bmdh\b/i },
+    { name: "Everest", regex: /\beverest\b/i },
+    { name: "Catch", regex: /\bcatch\b/i },
+    { name: "Fresho", regex: /\bfresho\b/i },
+    { name: "Safal", regex: /\bsafal\b/i },
+    { name: "Classmate", regex: /\bclassmate\b/i },
+    { name: "Cello", regex: /\bcello\b/i },
+    { name: "Gala", regex: /\bgala\b/i },
+    { name: "Sterling", regex: /\bsterling\b/i },
+    { name: "Ulhaas", regex: /\bulhaas\b/i },
+    { name: "Gsons", regex: /\bgsons\b/i },
+    { name: "Taina", regex: /\btaina\b/i }
+  ];
+
+  const CANONICAL_STAPLE_RULES = [
+    { regex: /\b(arhar|toor|tur)\b/i, name: "Arhar / Toor Dal", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /(maso|masoor).*(whl|whole|blk|black|sabut)|(sabut|whole|black).*(maso|masoor)/i, name: "Masoor Dal (Whole)", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(masoor|maso)\b/i, name: "Masoor Dal", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(moong|mung)\b/i, name: "Moong Dal", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\bchana\s*dal\b/i, name: "Chana Dal", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\burad\b/i, name: "Urad Dal", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\brajma\b/i, name: "Rajma", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(chole|kabuli\s*chana)\b/i, name: "Kabuli Chana (Chole)", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /(w\s*wht\s*atta|whole\s*wheat\s*atta|wheat\s*flour|\batta\b)/i, name: "Whole Wheat Atta", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\bbasmati\b/i, name: "Basmati Rice", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\bpoha\b/i, name: "Poha", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(suji|sooji|rava)\b/i, name: "Suji / Rava", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\bbesan\b/i, name: "Besan", cat: "Grains & Dals", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(iod(?:ised|ized)?\s*salt|\bsalt\b|\bnamak\b)/i, name: "Salt", cat: "Spices & Masalas", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(sugar|sgr|chini)\b/i, name: "Sugar", cat: "Snacks & Beverages", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(jaggery|jgry|gud|gur)\b/i, name: "Jaggery (Gud)", cat: "Snacks & Beverages", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /(mustard\s*oil|kachi\s*ghani|oil\s*kachi|sarson)/i, name: "Mustard Oil", cat: "Cooking Oils & Ghee", unit: "L", loc: "Kitchen Pantry" },
+    { regex: /\bghee\b/i, name: "Ghee", cat: "Cooking Oils & Ghee", unit: "L", loc: "Kitchen Pantry" },
+    { regex: /\bpaneer\b/i, name: "Paneer", cat: "Dairy & Eggs", unit: "kg", loc: "Fridge" },
+    { regex: /\b(curd|dahi|yogurt|nutrifit|nutrifii)\b/i, name: "Curd / Dahi", cat: "Dairy & Eggs", unit: "kg", loc: "Fridge" },
+    { regex: /\b(milk|doodh)\b/i, name: "Milk", cat: "Dairy & Eggs", unit: "L", loc: "Fridge" },
+    { regex: /\beggs?\b/i, name: "Eggs", cat: "Dairy & Eggs", unit: "pcs", loc: "Fridge" },
+    { regex: /\b(leaf\s*tea|tea\s*leaves|\btea\b|\bchai\b)/i, name: "Tea Leaves", cat: "Snacks & Beverages", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(tomato\s*kp|tomato\s*ketchup|ketchup)\b/i, name: "Tomato Ketchup", cat: "Snacks & Beverages", unit: "kg", loc: "Fridge" },
+    { regex: /\b(mix(?:ed)?\s*jam|fruit\s*jam|\bjam\b)/i, name: "Mixed Fruit Jam", cat: "Snacks & Beverages", unit: "kg", loc: "Fridge" },
+    { regex: /\bmacaroni\b/i, name: "Macaroni", cat: "Snacks & Beverages", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(w320|w240|cashew|kaju)\b/i, name: "Cashew (Kaju)", cat: "Snacks & Beverages", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(peanuts?|moongfali|groundnut)(?=\b|\d)/i, name: "Raw Peanuts", cat: "Snacks & Beverages", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(phool\s*makhana|makhana)\b/i, name: "Phool Makhana", cat: "Snacks & Beverages", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(green\s*peas|matar)\b/i, name: "Green Peas", cat: "Vegetables & Fruits", unit: "kg", loc: "Fridge" },
+    { regex: /\b(garlic|lahsun)\b/i, name: "Garlic", cat: "Vegetables & Fruits", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(onion|pyaz)\b/i, name: "Onion", cat: "Vegetables & Fruits", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(tomato|tamatar)\b/i, name: "Tomato", cat: "Vegetables & Fruits", unit: "kg", loc: "Fridge" },
+    { regex: /\b(potato|aloo)\b/i, name: "Potato", cat: "Vegetables & Fruits", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(gooseberry|amla)\b/i, name: "Amla (Gooseberry)", cat: "Vegetables & Fruits", unit: "kg", loc: "Fridge" },
+    { regex: /\b(lemon|nimbu)\b/i, name: "Lemon", cat: "Vegetables & Fruits", unit: "kg", loc: "Fridge" },
+    { regex: /\b(cucumber|keera|kheera)\b/i, name: "Cucumber", cat: "Vegetables & Fruits", unit: "kg", loc: "Fridge" },
+    { regex: /\b(cauliflower|gobhi)\b/i, name: "Cauliflower", cat: "Vegetables & Fruits", unit: "kg", loc: "Fridge" },
+    { regex: /\b(ginger|adrak)\b/i, name: "Ginger", cat: "Vegetables & Fruits", unit: "kg", loc: "Fridge" },
+    { regex: /\bpapaya\b/i, name: "Papaya", cat: "Vegetables & Fruits", unit: "kg", loc: "Kitchen Pantry" },
+    { regex: /\b(toothpaste|dk\s*tp|purple\s*tp|dant\s*kanti)\b/i, name: "Toothpaste", cat: "Personal Care", unit: "pcs", loc: "Bathroom / Utility" },
+    { regex: /\b(lav\s*blk|air\s*freshener)\b/i, name: "Air Freshener Block", cat: "Cleaning & Household", unit: "pcs", loc: "Bathroom / Utility" },
+    { regex: /\b(dranex|drain\s*clean)\b/i, name: "Drain Cleaner", cat: "Cleaning & Household", unit: "pcs", loc: "Bathroom / Utility" },
+    { regex: /\b(harpic|pplsj|toilet\s*clean)\b/i, name: "Toilet / Bathroom Cleaner", cat: "Cleaning & Household", unit: "L", loc: "Bathroom / Utility" },
+    { regex: /\b(safe\s*wool|ezee|woollen)\b/i, name: "Woollen Wash Detergent", cat: "Cleaning & Household", unit: "L", loc: "Bathroom / Utility" }
+  ];
+
+  function normalizeUnit(u) {
+    const raw = String(u || "pcs").trim().toLowerCase();
+    if (["kg", "kgs", "kilo", "kilogram", "kilograms"].includes(raw)) return "kg";
+    if (["g", "gm", "gms", "gram", "grams"].includes(raw)) return "g";
+    if (["l", "ltr", "ltrs", "litre", "litres", "liter", "liters"].includes(raw)) return "L";
+    if (["ml", "millilitre", "milliliter"].includes(raw)) return "ml";
+    if (["pc", "pcs", "piece", "pieces", "no", "nos", "unit", "units"].includes(raw)) return "pcs";
+    if (["dozen", "doz", "dz"].includes(raw)) return "dozen";
+    if (["pack", "packs", "pkt", "pkts", "pouch"].includes(raw)) return "pack";
+    if (["bottle", "bottles"].includes(raw)) return "bottle";
+    if (["box", "boxes"].includes(raw)) return "box";
+    if (["roll", "rolls"].includes(raw)) return "roll";
+    if (["strip", "strips"].includes(raw)) return "strip";
+    if (["bundle", "bundles"].includes(raw)) return "bundle";
+    return String(u || "pcs").trim() || "pcs";
+  }
+
+  function convertQuantity(qty, fromUnit, toUnit) {
+    const val = Number(qty);
+    if (!Number.isFinite(val)) return null;
+    const f = normalizeUnit(fromUnit);
+    const t = normalizeUnit(toUnit);
+    if (f === t) return Math.round(val * 1000) / 1000;
+    if (f === "g" && t === "kg") return Math.round((val / 1000) * 1000) / 1000;
+    if (f === "kg" && t === "g") return Math.round((val * 1000) * 1000) / 1000;
+    if (f === "ml" && t === "L") return Math.round((val / 1000) * 1000) / 1000;
+    if (f === "L" && t === "ml") return Math.round((val * 1000) * 1000) / 1000;
+    if (f === "dozen" && t === "pcs") return Math.round((val * 12) * 1000) / 1000;
+    if (f === "pcs" && t === "dozen") return Math.round((val / 12) * 1000) / 1000;
+    return null;
+  }
+
+  function computeStandardUnitPrice(pricePaid, qty, unit) {
+    const p = Number(pricePaid) || 0;
+    const q = Number(qty) > 0 ? Number(qty) : 1;
+    const u = normalizeUnit(unit);
+    if (u === "g") {
+      const kg = q / 1000;
+      return { unit_price: kg > 0 ? Math.round((p / kg) * 100) / 100 : p, std_unit: "kg" };
+    }
+    if (u === "ml") {
+      const liters = q / 1000;
+      return { unit_price: liters > 0 ? Math.round((p / liters) * 100) / 100 : p, std_unit: "L" };
+    }
+    return { unit_price: Math.round((p / q) * 100) / 100, std_unit: u };
+  }
+
+  function normalizeGroceryItem(rawName, explicitBrand) {
+    let working = String(rawName || "").trim();
+    // Strip leading HSN/item code
+    working = working.replace(/^\d{4,8}\s+/, "").trim();
+
+    // Extract brand (explicit brand wins if provided)
+    let brand = String(explicitBrand || "").trim();
+    let stripped = working;
+    for (const bp of BRAND_PATTERNS) {
+      if (bp.regex.test(stripped)) {
+        if (!brand) brand = bp.name;
+        stripped = stripped.replace(bp.regex, " ").replace(/\s+/g, " ").trim();
+        break;
+      }
+    }
+
+    // Check canonical staple rules on both full name and brand-stripped text
+    const searchStr = `${working} ${stripped}`;
+    for (const rule of CANONICAL_STAPLE_RULES) {
+      if (rule.regex.test(searchStr)) {
+        return {
+          canonical_name: rule.name,
+          brand: brand,
+          category: rule.cat,
+          default_unit: rule.unit,
+          storage_location: rule.loc
+        };
+      }
+    }
+
+    // Clean fallback name: remove pack sizes and noisy POS tokens
+    let cleaned = stripped
+      .replace(/\b\d+\s*x\s*\d+\s*(?:cm|mm|g|ml)?\b/gi, " ")
+      .replace(/(?:\b|(?<=[a-zA-Z]))\d+(?:\.\d+)?\s*(?:kg|kgs|gm|gms|g|ltr|litre|litres|l|ml)\b/gi, " ")
+      .replace(/\b(?:lse|loose|pre|cbd|pp|new|fresh|pk\s*\d+|cup|pack|pouch|jar|tin|box)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!cleaned) cleaned = working;
+    const titleCased = cleaned
+      .toLowerCase()
+      .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+    const enrichedFallback = autoEnrichOffline(titleCased);
+    return {
+      canonical_name: titleCased,
+      brand: brand || enrichedFallback.brand || "",
+      category: enrichedFallback.category || "Other",
+      default_unit: enrichedFallback.default_unit || "pcs",
+      storage_location: enrichedFallback.storage_location || "Kitchen Pantry"
+    };
+  }
+
+  function findMatchingInventoryItem(data, rawName) {
+    if (!data || !Array.isArray(data.inventory)) return null;
+    const nm = String(rawName || "").trim();
+    if (!nm) return null;
+    const lowerNm = nm.toLowerCase();
+    const canonNm = normalizeGroceryItem(nm, "").canonical_name.toLowerCase();
+
+    // 1) Exact canonical staple match (merges "Tata Arhar" & "Lifegood Arhar" -> "Arhar / Toor Dal")
+    const exactCanon = data.inventory.find((x) => {
+      if (!x || !x.name) return false;
+      const invCanon = normalizeGroceryItem(x.name, x.brand || "").canonical_name.toLowerCase();
+      return invCanon === canonNm;
+    });
+    if (exactCanon) return exactCanon;
+
+    // 2) Exact raw lowercase match
+    const exactRaw = data.inventory.find((x) => x && x.name && x.name.toLowerCase() === lowerNm);
+    if (exactRaw) return exactRaw;
+
+    // 3) Safe substring fallback (only if meaningful length >= 4)
+    if (canonNm.length >= 4) {
+      return data.inventory.find((x) => {
+        if (!x || !x.name) return false;
+        const xl = x.name.toLowerCase();
+        return xl.length >= 4 && (xl.includes(canonNm) || canonNm.includes(xl));
+      }) || null;
+    }
+    return null;
+  }
+
   function importBillItems(storeName, billDate, totalAmount, items, orderMeta) {
     const data = requireData();
     if (!Array.isArray(data.synced_orders)) data.synced_orders = [];
@@ -914,35 +1151,42 @@
     const created = [];
 
     selectedItems.forEach((it) => {
-      const name = (it.name || "").trim();
-      if (!name) return;
+      const rawName = (it.name || "").trim();
+      if (!rawName) return;
+      const norm = normalizeGroceryItem(rawName, it.brand || "");
+      const canonicalName = norm.canonical_name || rawName;
+      const itemBrand = String(it.brand || norm.brand || "").trim();
       const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
       const price = Number(it.price_paid) >= 0 ? Number(it.price_paid) : 0;
-      const unit = (it.unit || "pcs").trim();
-      const unitPrice = Number(it.unit_price) > 0 ? Number(it.unit_price) : Math.round((price / qty) * 100) / 100;
-      const cat = (it.category || autoEnrichOffline(name).category || "Other").trim();
+      const unit = normalizeUnit(it.unit || norm.default_unit || "pcs");
+      const std = computeStandardUnitPrice(price, qty, unit);
+      const cat = (it.category || norm.category || "Other").trim();
 
       data.price_history.push({
         id: makeId("ph"),
-        item_name: name,
-        brand: (it.brand || "").trim(),
+        item_name: canonicalName,
+        brand: itemBrand,
         store_name: cleanStore,
         quantity: qty,
-        unit: unit,
+        unit: std.std_unit,
+        raw_quantity: qty,
+        raw_unit: unit,
         price_paid: price,
-        unit_price: unitPrice,
+        unit_price: std.unit_price,
         bill_date: cleanDate,
         created_at: ts,
         updated_at: ts
       });
 
-      const inv = data.inventory.find(
-        (x) => x.name.toLowerCase() === name.toLowerCase() || x.name.toLowerCase().includes(name.toLowerCase()) || name.toLowerCase().includes(x.name.toLowerCase())
-      );
+      const inv = findMatchingInventoryItem(data, canonicalName);
 
       if (inv) {
-        inv.quantity = Math.round(((Number(inv.quantity) || 0) + qty) * 100) / 100;
+        const invUnit = normalizeUnit(inv.unit || unit);
+        const converted = convertQuantity(qty, unit, invUnit);
+        const addQty = converted !== null ? converted : qty;
+        inv.quantity = Math.round(((Number(inv.quantity) || 0) + addQty) * 1000) / 1000;
         inv.status = "in_stock";
+        if (itemBrand) inv.brand = itemBrand;
         inv.last_bought_price = price;
         inv.last_bought_store = cleanStore;
         inv.last_bought_date = cleanDate;
@@ -960,12 +1204,12 @@
         if (!data.categories.find((c) => c.name.toLowerCase() === cat.toLowerCase())) {
           data.categories.push({ id: makeId("cat"), name: cat, icon: "📦", created_at: ts, updated_at: ts });
         }
-        const loc = autoEnrichOffline(name).storage_location || "Kitchen Pantry";
+        const loc = norm.storage_location || "Kitchen Pantry";
         const newInv = {
           id: makeId("inv"),
-          name: name,
+          name: canonicalName,
           category: cat,
-          brand: (it.brand || "").trim(),
+          brand: itemBrand,
           preferred_brand: "",
           brand_reason: "",
           quantity: qty,
@@ -980,7 +1224,7 @@
           updated_at: ts
         };
         data.inventory.push(newInv);
-        created.push(name);
+        created.push(canonicalName);
       }
     });
 
@@ -1023,12 +1267,21 @@
 
     const grouped = {};
     filtered.forEach((r) => {
-      const key = (r.item_name || "Unknown").toLowerCase();
+      const norm = normalizeGroceryItem(r.item_name || "Unknown", r.brand || "");
+      const canonName = norm.canonical_name || r.item_name || "Unknown";
+      const key = canonName.toLowerCase();
+      const std = computeStandardUnitPrice(r.price_paid, r.raw_quantity || r.quantity || 1, r.raw_unit || r.unit || "kg");
+      const effUnitPrice = Number(r.unit_price) > 0 && (r.unit === "kg" || r.unit === "L" || r.unit === "pcs")
+        ? Number(r.unit_price)
+        : std.unit_price;
+      const effUnit = (r.unit === "kg" || r.unit === "L" || r.unit === "pcs") ? r.unit : std.std_unit;
+
       if (!grouped[key]) {
         grouped[key] = {
-          item_name: r.item_name,
-          brand: r.brand || "",
-          unit: r.unit || "kg",
+          item_name: canonName,
+          brand: "",
+          brands: [],
+          unit: effUnit,
           records: [],
           lowest_price: Infinity,
           lowest_store: null,
@@ -1037,20 +1290,28 @@
           savings_percent: 0
         };
       }
-      grouped[key].records.push(r);
-      const up = Number(r.unit_price) || 0;
-      if (up > 0 && up < grouped[key].lowest_price) {
-        grouped[key].lowest_price = up;
+      const brandLabel = String(r.brand || norm.brand || "").trim();
+      if (brandLabel && !grouped[key].brands.includes(brandLabel)) {
+        grouped[key].brands.push(brandLabel);
+      }
+      grouped[key].records.push(Object.assign({}, r, {
+        brand: brandLabel,
+        unit_price: effUnitPrice,
+        unit: effUnit
+      }));
+      if (effUnitPrice > 0 && effUnitPrice < grouped[key].lowest_price) {
+        grouped[key].lowest_price = effUnitPrice;
         grouped[key].lowest_store = r.store_name;
       }
-      if (up > grouped[key].highest_price) {
-        grouped[key].highest_price = up;
+      if (effUnitPrice > grouped[key].highest_price) {
+        grouped[key].highest_price = effUnitPrice;
         grouped[key].highest_store = r.store_name;
       }
     });
 
     return Object.values(grouped)
       .map((g) => {
+        g.brand = g.brands.length > 0 ? g.brands.join(", ") : "";
         g.records.sort((a, b) => (Number(a.unit_price) || 999999) - (Number(b.unit_price) || 999999));
         if (g.lowest_price === Infinity) g.lowest_price = 0;
         if (g.highest_price > g.lowest_price && g.lowest_price > 0) {
@@ -1363,6 +1624,11 @@
     markDailyOrderPromptHandled,
     getPriceRadar,
     autoEnrichOffline,
+    normalizeUnit,
+    convertQuantity,
+    computeStandardUnitPrice,
+    normalizeGroceryItem,
+    findMatchingInventoryItem,
     exportBackupJSON,
     importBackupJSON,
     mergeFamilyData,

@@ -24,7 +24,7 @@
       <ul class="list-disc pl-5 space-y-1">
         <li><strong>Personal &amp; Family Profile:</strong> Your name, gender, age, mobile number, Gmail address, and invited family member list are saved locally on your device and optionally synced inside a single file (<code>SmartPantry_Family.json</code>) inside <strong>your own Google Drive</strong>.</li>
         <li><strong>Google Drive Limited Access (<code>drive.file</code> scope):</strong> SmartPantry requests only the narrow <code>https://www.googleapis.com/auth/drive.file</code> scope. The app can access only the file it creates or a family file you explicitly select via the Google Picker. We cannot browse, read, or access any other files in your Google Drive.</li>
-        <li><strong>On-Device Receipt OCR:</strong> Bill scanning runs offline inside your device browser/runtime. Photos of your bills are never uploaded to our servers.</li>
+        <li><strong>Receipt Scanning (On-Device &amp; Optional AI Smart Scan):</strong> Offline scanning runs entirely inside your device. When AI Smart Bill Scan is enabled, compressed bill page images are sent transiently over HTTPS to Google Gemini API to read items, quantities, and prices accurately — images are never stored on developer servers or added to analytics sheets.</li>
       </ul>
     </section>
 

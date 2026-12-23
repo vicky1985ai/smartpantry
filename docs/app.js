@@ -884,15 +884,15 @@
   };
 
   window.handleBillUpload = async function (event) {
-    const file = event.target.files[0];
-    if (!file) return;
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
 
     document.getElementById("dropzone").classList.add("hidden");
     document.getElementById("scan-loading").classList.remove("hidden");
     document.getElementById("scan-result").classList.add("hidden");
 
     try {
-      const draft = await BillOCR.scanBillFile(file, (msg) => {
+      const draft = await BillOCR.scanBillFiles(files, (msg) => {
         document.getElementById("scan-progress-text").textContent = msg;
       });
       openConfirmOrderModal(draft);
@@ -957,13 +957,13 @@
   }
 
   window.handleOrderFileInput = async function (event) {
-    const file = event.target.files[0];
-    if (!file) return;
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
     const loader = document.getElementById("hub-scan-loading");
     const prog = document.getElementById("hub-scan-progress-text");
     if (loader) loader.classList.remove("hidden");
     try {
-      const draft = await BillOCR.scanBillFile(file, (msg) => {
+      const draft = await BillOCR.scanBillFiles(files, (msg) => {
         if (prog) prog.textContent = msg;
       });
       closeOrderSyncHub();
@@ -1052,11 +1052,27 @@
 
   function findExistingInventoryMatch(itemName) {
     const data = PantryStore.load();
+    if (!data || !itemName) return null;
+    if (PantryStore.findMatchingInventoryItem) {
+      return PantryStore.findMatchingInventoryItem(data, itemName);
+    }
     const nm = String(itemName || "").trim().toLowerCase();
-    if (!data || !nm) return null;
     return (data.inventory || []).find(
       (x) => x.name.toLowerCase() === nm || x.name.toLowerCase().includes(nm) || nm.includes(x.name.toLowerCase())
     ) || null;
+  }
+
+  function updateOrderMathWarning() {
+    const mathEl = document.getElementById("confirm-order-math-warning");
+    if (!mathEl || !pendingOrderDraft) return;
+    const billTotal = Number(document.getElementById("confirm-order-total").value) || 0;
+    const itemsSum = (pendingOrderDraft.items || []).reduce((acc, it) => acc + (Number(it.price_paid) || 0), 0);
+    if (billTotal > 0 && pendingOrderDraft.items.length > 0 && Math.abs(itemsSum - billTotal) > Math.max(25, billTotal * 0.08)) {
+      mathEl.textContent = `Check totals: extracted rows add up to ₹${itemsSum.toFixed(2)}, while bill total is ₹${billTotal.toFixed(2)}. Review any skipped or misread row before syncing.`;
+      mathEl.classList.remove("hidden");
+    } else {
+      mathEl.classList.add("hidden");
+    }
   }
 
   window.openConfirmOrderModal = function (draft) {
@@ -1086,8 +1102,30 @@
     document.getElementById("confirm-order-subtitle").textContent =
       `You purchased the following items from ${storeLabel}. May I synchronize them into your pantry?`;
 
+    const engineBadge = document.getElementById("confirm-order-engine-badge");
+    if (engineBadge) {
+      if (pendingOrderDraft.engine === "ai") {
+        engineBadge.textContent = "✨ AI Smart Scan";
+        engineBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
+      } else {
+        engineBadge.textContent = "📱 Offline Smart Scan";
+        engineBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700";
+      }
+    }
+
+    const fbNote = document.getElementById("confirm-order-fallback-note");
+    if (fbNote) {
+      if (pendingOrderDraft.fallback_reason) {
+        fbNote.textContent = pendingOrderDraft.fallback_reason;
+        fbNote.classList.remove("hidden");
+      } else {
+        fbNote.classList.add("hidden");
+      }
+    }
+
     renderConfirmOrderItems();
     recheckConfirmOrderDuplicate();
+    updateOrderMathWarning();
     document.getElementById("modal-confirm-order-sync").classList.remove("hidden");
     refreshIcons();
   };
@@ -1141,6 +1179,7 @@
       syncBtn.disabled = false;
       syncBtn.classList.remove("opacity-40", "cursor-not-allowed");
     }
+    updateOrderMathWarning();
   };
 
   function renderConfirmOrderItems() {
@@ -1153,27 +1192,38 @@
     list.innerHTML = items.map((it, idx) => {
       const checked = it.selected !== false ? "checked" : "";
       const match = findExistingInventoryMatch(it.name);
+      const std = PantryStore.computeStandardUnitPrice
+        ? PantryStore.computeStandardUnitPrice(it.price_paid, it.quantity, it.unit)
+        : { unit_price: 0, std_unit: it.unit };
+      const rateTag = (Number(it.price_paid) > 0 && std.unit_price > 0)
+        ? `<span class="text-[9px] text-slate-500 font-semibold">₹${escapeHtml(std.unit_price)}/${escapeHtml(std.std_unit)}</span>`
+        : "";
+      const nonGrocTag = it.is_grocery === false
+        ? `<span class="text-[9px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-full">Non-grocery</span>`
+        : "";
       const matchBadge = it.name && it.name.trim()
         ? (match
-          ? `<span class="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full">Restocks existing</span>`
+          ? `<span class="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full truncate max-w-[130px]" title="Merges into ${escapeAttr(match.name)}">Restocks: ${escapeHtml(match.name)}</span>`
           : `<span class="text-[9px] font-bold text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded-full">New item</span>`)
         : "";
       return `
-        <div class="bg-slate-50 p-2 rounded-xl text-xs space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
+        <div class="bg-slate-50 p-2 rounded-xl text-xs space-y-1.5 ${it.is_grocery === false ? "opacity-80" : ""}">
+          <div class="flex items-center justify-between gap-1.5">
             <label class="flex items-center space-x-2 flex-1 min-w-0">
               <input type="checkbox" ${checked} onchange="toggleConfirmOrderItem(${idx}, this.checked)" class="rounded text-brand-600 w-4 h-4 shrink-0" />
-              <input type="text" value="${escapeHtml(it.name)}" onchange="updateConfirmOrderItemField(${idx}, 'name', this.value)" placeholder="Item name" class="flex-1 min-w-0 px-2 py-1 border border-slate-200 rounded-lg bg-white font-semibold" />
+              <input type="text" value="${escapeHtml(it.name)}" onchange="updateConfirmOrderItemField(${idx}, 'name', this.value)" placeholder="Canonical item (e.g. Arhar / Toor Dal)" class="flex-1 min-w-0 px-2 py-1 border border-slate-200 rounded-lg bg-white font-semibold" />
             </label>
+            <input type="text" value="${escapeHtml(it.brand || "")}" onchange="updateConfirmOrderItemField(${idx}, 'brand', this.value)" placeholder="Brand" class="w-24 shrink-0 px-2 py-1 border border-slate-200 rounded-lg bg-white text-[11px] text-slate-600" />
             <button type="button" onclick="removeConfirmOrderRow(${idx})" class="text-rose-500 hover:text-rose-700 px-1 font-bold">✕</button>
           </div>
-          <div class="flex items-center justify-between gap-1.5 pl-6">
+          <div class="flex items-center justify-between flex-wrap gap-1.5 pl-6">
             <div class="flex items-center space-x-1.5">
-              <input type="number" step="0.1" value="${escapeHtml(it.quantity)}" onchange="updateConfirmOrderItemField(${idx}, 'quantity', this.value)" class="w-16 px-2 py-1 border border-slate-200 rounded-lg bg-white text-center" />
-              <input type="text" value="${escapeHtml(it.unit)}" onchange="updateConfirmOrderItemField(${idx}, 'unit', this.value)" class="w-14 px-2 py-1 border border-slate-200 rounded-lg bg-white text-center" />
-              <input type="number" step="0.1" value="${escapeHtml(it.price_paid)}" onchange="updateConfirmOrderItemField(${idx}, 'price_paid', this.value)" placeholder="₹" class="w-20 px-2 py-1 border border-slate-200 rounded-lg bg-white font-bold text-right" />
+              <input type="number" step="0.001" value="${escapeHtml(it.quantity)}" onchange="updateConfirmOrderItemField(${idx}, 'quantity', this.value)" class="w-16 px-1.5 py-1 border border-slate-200 rounded-lg bg-white text-center" />
+              <input type="text" value="${escapeHtml(it.unit)}" onchange="updateConfirmOrderItemField(${idx}, 'unit', this.value)" class="w-12 px-1 py-1 border border-slate-200 rounded-lg bg-white text-center" />
+              <input type="number" step="0.01" value="${escapeHtml(it.price_paid)}" onchange="updateConfirmOrderItemField(${idx}, 'price_paid', this.value)" placeholder="₹" class="w-20 px-1.5 py-1 border border-slate-200 rounded-lg bg-white font-bold text-right" />
+              ${rateTag}
             </div>
-            ${matchBadge}
+            <div class="flex items-center gap-1">${nonGrocTag}${matchBadge}</div>
           </div>
         </div>
       `;
@@ -1196,6 +1246,7 @@
     }
     renderConfirmOrderItems();
     recheckConfirmOrderDuplicate();
+    updateOrderMathWarning();
   };
 
   window.addConfirmOrderBlankRow = function () {
@@ -1235,15 +1286,17 @@
 
     selectedItems.forEach((it) => {
       if (it.price_paid > 0) {
-        const up = it.quantity > 0 ? Math.round((it.price_paid / it.quantity) * 100) / 100 : it.price_paid;
+        const std = PantryStore.computeStandardUnitPrice
+          ? PantryStore.computeStandardUnitPrice(it.price_paid, it.quantity, it.unit)
+          : { unit_price: it.quantity > 0 ? Math.round((it.price_paid / it.quantity) * 100) / 100 : it.price_paid, std_unit: it.unit };
         PantryAnalytics.track("price_recorded", {
           item_name: it.name,
           category: it.category,
           brand: it.brand || "",
           store_name: storeName,
           price_paid: it.price_paid,
-          unit_price: up,
-          unit: it.unit
+          unit_price: std.unit_price,
+          unit: std.std_unit
         });
       }
     });
@@ -1363,12 +1416,13 @@
         const isLowest = Number(r.unit_price) === Number(g.lowest_price) && g.lowest_price > 0;
         return `
           <div class="p-2.5 rounded-xl border ${isLowest ? "border-brand-500 bg-brand-50/50 shadow-sm" : "border-slate-200 bg-white"} text-xs">
-            <div class="flex items-center justify-between text-[11px]">
-              <span class="font-bold text-slate-700">${escapeHtml(r.store_name)}</span>
-              ${isLowest ? '<span class="text-[9px] font-extrabold text-brand-700 bg-brand-200/60 px-1 rounded">CHEAPEST</span>' : ""}
+            <div class="flex items-center justify-between text-[11px] gap-1">
+              <span class="font-bold text-slate-700 truncate">${escapeHtml(r.store_name)}</span>
+              ${isLowest ? '<span class="text-[9px] font-extrabold text-brand-700 bg-brand-200/60 px-1 rounded shrink-0">CHEAPEST</span>' : ""}
             </div>
-            <p class="text-base font-extrabold ${isLowest ? "text-brand-700" : "text-slate-900"} mt-1">₹${escapeHtml(r.price_paid)}</p>
-            <p class="text-[10px] text-slate-400">₹${escapeHtml(r.unit_price)}/${escapeHtml(r.unit)} (${escapeHtml(r.bill_date)})</p>
+            ${r.brand ? `<p class="text-[10px] font-semibold text-slate-500 truncate">${escapeHtml(r.brand)}</p>` : ""}
+            <p class="text-base font-extrabold ${isLowest ? "text-brand-700" : "text-slate-900"} mt-0.5">₹${escapeHtml(r.unit_price)}<span class="text-[10px] font-semibold text-slate-500">/${escapeHtml(r.unit)}</span></p>
+            <p class="text-[10px] text-slate-400">Paid ₹${escapeHtml(r.price_paid)} • ${escapeHtml(r.bill_date)}</p>
           </div>
         `;
       }).join("");

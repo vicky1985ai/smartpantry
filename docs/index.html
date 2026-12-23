@@ -361,8 +361,8 @@
             <i data-lucide="scan-line" class="w-6 h-6"></i>
           </div>
           <div>
-            <h2 class="text-base font-bold text-slate-900">On-Device Order &amp; Invoice Sync (100% Free)</h2>
-            <p class="text-xs text-slate-500">Supports Zepto, Instamart, Blinkit, Amazon, Flipkart, JioMart, BigBasket, DMart &amp; kirana PDFs or screenshots — runs privately inside your phone.</p>
+            <h2 class="text-base font-bold text-slate-900">AI Smart Bill Scanner &amp; Invoice Sync (Free)</h2>
+            <p class="text-xs text-slate-500">Supports multi-page Reliance Smart, JioMart, DMart, Zepto, Instamart, Blinkit, Amazon &amp; Flipkart bills. Merges brands automatically &amp; converts g↔kg / ml↔L accurately.</p>
           </div>
         </div>
 
@@ -372,13 +372,13 @@
             <i data-lucide="file-up" class="w-6 h-6"></i>
           </div>
           <div>
-            <p class="text-sm font-bold text-slate-800">Upload PDF Invoice, Screenshot, or Take Photo</p>
-            <p class="text-xs text-slate-500 mt-0.5">Duplicate orders are automatically blocked across your family • No files leave your device</p>
+            <p class="text-sm font-bold text-slate-800">Upload PDF Invoice, Multi-Page Photos (1–5), or Take Photo</p>
+            <p class="text-xs text-slate-500 mt-0.5">Duplicate orders blocked automatically • Brands merged under unified staples (e.g. Arhar / Toor Dal)</p>
           </div>
           <span class="text-[11px] font-semibold text-brand-700 bg-brand-100/70 px-2.5 py-1 rounded-full">
-            Offline PDF Reader (pdf.js) + OCR (Tesseract.js)
+            AI Vision Smart Scan • Auto-Fallback to Offline OCR
           </span>
-          <input type="file" id="bill-file-input" accept="image/*,application/pdf,.pdf" class="hidden" onchange="handleBillUpload(event)" />
+          <input type="file" id="bill-file-input" multiple accept="image/*,application/pdf,.pdf" class="hidden" onchange="handleBillUpload(event)" />
         </div>
 
         <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -981,9 +981,9 @@
       <!-- Option A: Upload PDF Invoice or Screenshot -->
       <div onclick="document.getElementById('hub-order-file-input').click()"
         class="border-2 border-dashed border-brand-300 hover:border-brand-500 bg-brand-50/40 rounded-2xl p-4 text-center cursor-pointer transition space-y-1">
-        <p class="text-sm font-extrabold text-brand-800">📄 Upload PDF Invoice or Order Screenshot</p>
-        <p class="text-[11px] text-slate-600">Works for invoices from Gmail, Downloads, Gallery, or Camera (100% offline &amp; private)</p>
-        <input type="file" id="hub-order-file-input" accept="image/*,application/pdf,.pdf" class="hidden" onchange="handleOrderFileInput(event)" />
+        <p class="text-sm font-extrabold text-brand-800">📄 Upload PDF Invoice or 1–5 Bill Photos</p>
+        <p class="text-[11px] text-slate-600">Select multiple pages at once for long Reliance Smart / DMart slips (auto brand-merge + exact g/kg math)</p>
+        <input type="file" id="hub-order-file-input" multiple accept="image/*,application/pdf,.pdf" class="hidden" onchange="handleOrderFileInput(event)" />
       </div>
 
       <div id="hub-scan-loading" class="hidden text-center py-4 space-y-2 bg-slate-50 rounded-xl border border-slate-200">
@@ -1022,11 +1022,18 @@
     <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl space-y-4 border border-slate-200 max-h-[92vh] overflow-y-auto">
       <div class="flex items-start justify-between border-b border-slate-100 pb-3 gap-2">
         <div>
-          <h3 id="confirm-order-title" class="text-base font-extrabold text-slate-900">🛒 New Order Detected</h3>
+          <div class="flex items-center flex-wrap gap-1.5">
+            <h3 id="confirm-order-title" class="text-base font-extrabold text-slate-900">🛒 New Order Detected</h3>
+            <span id="confirm-order-engine-badge" class="hidden text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-100 text-brand-800"></span>
+          </div>
           <p id="confirm-order-subtitle" class="text-xs text-slate-600 mt-0.5">May I synchronize these purchased items into your pantry?</p>
         </div>
         <button type="button" onclick="closeConfirmOrderModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
+
+      <!-- Fallback / Math Sanity Info Banners -->
+      <div id="confirm-order-fallback-note" class="hidden bg-sky-50 border border-sky-200 rounded-xl p-2.5 text-[11px] text-sky-900"></div>
+      <div id="confirm-order-math-warning" class="hidden bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-[11px] text-amber-900"></div>
 
       <!-- Duplicate Order Warning Banner -->
       <div id="order-dup-warning" class="hidden bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-950 space-y-1">
