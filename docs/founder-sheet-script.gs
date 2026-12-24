@@ -28,10 +28,15 @@ var AI_MAX_PAGES = 5;
 var AI_MAX_BASE64_CHARS_PER_PAGE = 5500000; // ~4 MB JPEG per page
 
 var GROQ_MODELS = [
-  "meta-llama/llama-4-scout-17b-16e-instruct",
-  "meta-llama/llama-4-maverick-17b-128e-instruct"
+  "meta-llama/llama-4-scout-17b-16e-instruct"
 ];
-var OPENROUTER_MODEL = "openrouter/free";
+var OPENROUTER_MODELS = [
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "particle-ai/particle-1:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "openrouter/free"
+];
 var MISTRAL_MODEL = "pixtral-12b-2409";
 var GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
 
@@ -42,8 +47,8 @@ function getProp(name) {
 
 function getConfiguredProviders() {
   var list = [];
-  if (getProp("GROQ_API_KEY")) list.push("groq");
   if (getProp("OPENROUTER_API_KEY")) list.push("openrouter");
+  if (getProp("GROQ_API_KEY")) list.push("groq");
   if (getProp("MISTRAL_API_KEY")) list.push("mistral");
   if (getProp("GEMINI_API_KEY")) list.push("gemini");
   return list;
@@ -216,7 +221,7 @@ function buildOpenAiUserContent(prompt, pages) {
 }
 
 function callGroqVision(apiKey, prompt, pages) {
-  var lastErr = "";
+  var errs = [];
   var content = buildOpenAiUserContent(prompt, pages);
   for (var i = 0; i < GROQ_MODELS.length; i++) {
     var model = GROQ_MODELS[i];
@@ -228,8 +233,7 @@ function callGroqVision(apiKey, prompt, pages) {
         model: model,
         messages: [{ role: "user", content: content }],
         temperature: 0.1,
-        max_completion_tokens: 4096,
-        response_format: { type: "json_object" }
+        max_completion_tokens: 6000
       }),
       muteHttpExceptions: true
     });
@@ -240,43 +244,53 @@ function callGroqVision(apiKey, prompt, pages) {
       if (parsed && Array.isArray(parsed.items)) {
         return { ok: true, model: model, parsed: parsed };
       }
-      lastErr = "groq(" + model + "): invalid JSON output";
+      errs.push("groq(" + model + "): invalid JSON");
     } else {
-      lastErr = "groq(" + model + ") HTTP " + code + ": " + body.slice(0, 180);
+      errs.push("groq(" + model + ") HTTP " + code + ": " + body.slice(0, 140));
     }
   }
-  return { ok: false, error: lastErr };
+  return { ok: false, error: errs.join("; ") };
 }
 
 function callOpenRouterVision(apiKey, prompt, pages) {
   var content = buildOpenAiUserContent(prompt, pages);
-  var res = UrlFetchApp.fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "post",
-    contentType: "application/json",
-    headers: {
-      Authorization: "Bearer " + apiKey,
-      "HTTP-Referer": "https://vicky1985ai.github.io/smartpantry/",
-      "X-Title": "SmartPantry"
-    },
-    payload: JSON.stringify({
-      model: OPENROUTER_MODEL,
-      messages: [{ role: "user", content: content }],
-      temperature: 0.1,
-      max_tokens: 4096
-    }),
-    muteHttpExceptions: true
-  });
-  var code = res.getResponseCode();
-  var body = res.getContentText() || "";
-  if (code >= 200 && code < 300) {
-    var parsed = parseOpenAiJsonResponse(body);
-    if (parsed && Array.isArray(parsed.items)) {
-      var outer = JSON.parse(body);
-      return { ok: true, model: (outer && outer.model) || OPENROUTER_MODEL, parsed: parsed };
+  var errs = [];
+  for (var i = 0; i < OPENROUTER_MODELS.length; i++) {
+    var model = OPENROUTER_MODELS[i];
+    var res = UrlFetchApp.fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "post",
+      contentType: "application/json",
+      headers: {
+        Authorization: "Bearer " + apiKey,
+        "HTTP-Referer": "https://vicky1985ai.github.io/smartpantry/",
+        "X-Title": "SmartPantry"
+      },
+      payload: JSON.stringify({
+        model: model,
+        messages: [{ role: "user", content: content }],
+        temperature: 0.1,
+        max_tokens: 6500
+      }),
+      muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    var body = res.getContentText() || "";
+    if (code >= 200 && code < 300) {
+      var parsed = parseOpenAiJsonResponse(body);
+      if (parsed && Array.isArray(parsed.items)) {
+        var outer = JSON.parse(body);
+        return { ok: true, model: (outer && outer.model) || model, parsed: parsed };
+      }
+      errs.push("or(" + model + "): invalid JSON");
+      continue;
     }
-    return { ok: false, error: "openrouter: invalid JSON output" };
+    errs.push("or(" + model + ") HTTP " + code + ": " + body.slice(0, 120));
+    // Retry next free Vision model on temporary outage, rate limit, unsupported option, or missing model
+    if (code !== 400 && code !== 404 && code !== 429 && code !== 500 && code !== 502 && code !== 503 && code !== 504) {
+      break;
+    }
   }
-  return { ok: false, error: "openrouter HTTP " + code + ": " + body.slice(0, 180) };
+  return { ok: false, error: errs.join("; ") };
 }
 
 function callMistralVision(apiKey, prompt, pages) {
@@ -390,7 +404,22 @@ function extractJsonObject(rawText) {
     var firstBrace = cleaned.indexOf("{");
     var lastBrace = cleaned.lastIndexOf("}");
     if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      var slice = cleaned.slice(firstBrace, lastBrace + 1).replace(/,\s*([}\]])/g, "$1");
+      try {
+        return JSON.parse(slice);
+      } catch (e2) {}
+    }
+    // Recover valid prefix if a very long 40+ item receipt clipped near the closing bracket
+    if (firstBrace !== -1 && cleaned.indexOf('"items"') !== -1) {
+      var lastObjEnd = cleaned.lastIndexOf("}");
+      while (lastObjEnd > firstBrace) {
+        var attempt = cleaned.slice(firstBrace, lastObjEnd + 1).replace(/,\s*$/, "") + "]}";
+        try {
+          var rec = JSON.parse(attempt);
+          if (rec && Array.isArray(rec.items)) return rec;
+        } catch (e3) {}
+        lastObjEnd = cleaned.lastIndexOf("}", lastObjEnd - 1);
+      }
     }
     return null;
   }
@@ -436,7 +465,7 @@ function buildBillExtractionPrompt() {
     "   - Set is_grocery = false for seasonal decor, gift wrap, utensils, hot water bags, clothes, napkins, party items (still include them so user can choose).",
     "   - Set is_grocery = true for food, staples, spices, dairy, produce, cleaning supplies, toiletries, medicines, stationery.",
     "6. SKIP GST headers, totals, savings banners, discounts, payment lines, and barcode/QR text.",
-    "Return ONLY valid JSON matching this exact schema:",
+    "Return ONLY compact valid JSON (no extra text, no markdown fences) matching this exact schema:",
     "{",
     '  "store_name": "string",',
     '  "order_id": "string",',
@@ -446,12 +475,10 @@ function buildBillExtractionPrompt() {
     "    {",
     '      "canonical_name": "string",',
     '      "brand": "string",',
-    '      "raw_text": "string",',
     '      "category": "Grains & Dals | Cooking Oils & Ghee | Spices & Masalas | Dairy & Eggs | Vegetables & Fruits | Snacks & Beverages | Cleaning & Household | Personal Care | Stationery | Other",',
     '      "quantity": 0,',
     '      "unit": "kg | g | L | ml | pcs | pack",',
     '      "price_paid": 0,',
-    '      "rate_per_unit": 0,',
     '      "is_grocery": true',
     "    }",
     "  ]",

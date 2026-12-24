@@ -11,7 +11,7 @@
   let tesseractPromise = null;
   let pdfJsPromise = null;
   const MAX_PAGES = 5;
-  const MAX_IMAGE_WIDTH = 1400;
+  const MAX_IMAGE_WIDTH = 1150;
 
   const STORE_PATTERNS = [
     { name: "Blinkit", regex: /\bblinkit\b|\bgrofers\b/i },
@@ -413,7 +413,7 @@
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(0, 0, w, h);
           ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL("image/jpeg", 0.80);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
           resolve({
             mime_type: "image/jpeg",
             base64: dataUrl.replace(/^data:image\/jpeg;base64,/, "")
@@ -448,7 +448,7 @@
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
       out.push({
         mime_type: "image/jpeg",
         base64: dataUrl.replace(/^data:image\/jpeg;base64,/, "")
