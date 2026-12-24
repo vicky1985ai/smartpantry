@@ -1,31 +1,52 @@
 /**
- * SmartPantry v2 — Free Founder Insights & Gemini Vision AI Bill Scanner (Google Apps Script)
+ * SmartPantry v2 — Free Founder Insights & Multi-Provider Vision AI Bill Scanner (Google Apps Script)
  *
  * ONE single free Web App URL powers BOTH:
  *   1. Anonymous product/market trend logging into Google Sheets (zero PII!)
- *   2. Secure Free Google Gemini Vision AI Bill Scanning (API key stays hidden here — NEVER in the app!)
+ *   2. Secure Free Multi-Provider Vision AI Bill Scanning (API keys stay hidden here — NEVER in the app!)
  *
- * How to activate AI Smart Bill Scan (takes 90 seconds, costs ₹0/month):
- *   1. Open https://aistudio.google.com/apikey (sign in with vicky1985ai@gmail.com) -> Create API key -> Copy it.
- *   2. Open your existing Google Sheet -> Extensions -> Apps Script.
- *   3. Replace the entire Code.gs content with this file -> Save (Ctrl+S).
- *   4. Click the Gear icon (Project Settings) on the left -> scroll to "Script properties" -> Add script property:
- *        Property: GEMINI_API_KEY
- *        Value:    (paste your AIza... key from Google AI Studio)
- *      Click "Save script properties".
- *   5. Click Deploy -> Manage deployments -> Edit (pencil icon) -> Version: "New version" -> Deploy.
- *      (Your existing Web App URL stays EXACTLY the same — zero app rebuild needed!)
+ * Supported Free Vision AI Providers (auto-failover in priority order):
+ *   1. GROQ_API_KEY       -> https://console.groq.com/keys   (Free, no credit card, ultra-fast Llama 4 Vision)
+ *   2. OPENROUTER_API_KEY -> https://openrouter.ai/keys      (Free, no credit card, openrouter/free auto-router)
+ *   3. MISTRAL_API_KEY    -> https://console.mistral.ai/     (Optional free Experiment plan, Pixtral 12B Vision)
+ *   4. GEMINI_API_KEY     -> https://aistudio.google.com/    (Optional fallback, Gemini 2.5/2.0 Flash)
+ *
+ * How to activate (60 seconds, ₹0/month, zero credit card):
+ *   1. Open your existing SmartPantry Apps Script -> https://script.google.com/home/my
+ *   2. Replace all code in Code.gs with this file -> Save (Ctrl+S).
+ *   3. Click the Gear icon (Project Settings) -> Script properties -> Add script property:
+ *        Property: GROQ_API_KEY        Value: gsk_...      (from console.groq.com/keys)
+ *        Property: OPENROUTER_API_KEY  Value: sk-or-...    (from openrouter.ai/keys)
+ *      (You can add one or both — having both gives automatic backup failover!)
+ *   4. Click Deploy -> Manage deployments -> Edit (pencil icon) -> Version: "New version" -> Deploy.
+ *      (Your Web App URL stays EXACTLY the same — zero app rebuild needed!)
  */
 
 var AI_DAILY_PER_FAMILY_LIMIT = 10;
 var AI_DAILY_GLOBAL_LIMIT = 300;
 var AI_MAX_PAGES = 5;
 var AI_MAX_BASE64_CHARS_PER_PAGE = 5500000; // ~4 MB JPEG per page
+
+var GROQ_MODELS = [
+  "meta-llama/llama-4-scout-17b-16e-instruct",
+  "meta-llama/llama-4-maverick-17b-128e-instruct"
+];
+var OPENROUTER_MODEL = "openrouter/free";
+var MISTRAL_MODEL = "pixtral-12b-2409";
 var GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
 
-function getGeminiApiKey() {
-  var propKey = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
-  return propKey ? String(propKey).trim() : "";
+function getProp(name) {
+  var val = PropertiesService.getScriptProperties().getProperty(name);
+  return val ? String(val).trim() : "";
+}
+
+function getConfiguredProviders() {
+  var list = [];
+  if (getProp("GROQ_API_KEY")) list.push("groq");
+  if (getProp("OPENROUTER_API_KEY")) list.push("openrouter");
+  if (getProp("MISTRAL_API_KEY")) list.push("mistral");
+  if (getProp("GEMINI_API_KEY")) list.push("gemini");
+  return list;
 }
 
 function doPost(e) {
@@ -91,21 +112,36 @@ function handleAnalyticsEvent(data) {
 }
 
 function handleAiBillScan(data) {
-  var apiKey = getGeminiApiKey();
-  if (!apiKey) {
+  var providers = getConfiguredProviders();
+  if (providers.length === 0) {
     return {
       ok: false,
       ai_not_configured: true,
-      error: "Gemini API key is not configured yet in Apps Script properties."
+      error: "No AI API key configured yet in Apps Script properties (add GROQ_API_KEY or OPENROUTER_API_KEY)."
     };
   }
 
-  var pages = Array.isArray(data.pages) ? data.pages : [];
-  if (pages.length === 0) {
+  var rawPages = Array.isArray(data.pages) ? data.pages : [];
+  if (rawPages.length === 0) {
     return { ok: false, error: "No bill page images received." };
   }
-  if (pages.length > AI_MAX_PAGES) {
-    pages = pages.slice(0, AI_MAX_PAGES);
+  if (rawPages.length > AI_MAX_PAGES) {
+    rawPages = rawPages.slice(0, AI_MAX_PAGES);
+  }
+
+  var pages = [];
+  for (var i = 0; i < rawPages.length; i++) {
+    var p = rawPages[i] || {};
+    var b64 = String(p.base64 || "").replace(/^data:[^;]+;base64,/, "").trim();
+    if (!b64 || b64.length > AI_MAX_BASE64_CHARS_PER_PAGE) continue;
+    var mime = String(p.mime_type || "image/jpeg");
+    if (mime !== "image/jpeg" && mime !== "image/png" && mime !== "image/webp") {
+      mime = "image/jpeg";
+    }
+    pages.push({ mime: mime, b64: b64 });
+  }
+  if (pages.length === 0) {
+    return { ok: false, error: "Could not read bill image payload." };
   }
 
   // Fair free-tier quota guard (never logs images or personal data!)
@@ -125,27 +161,160 @@ function handleAiBillScan(data) {
     };
   }
 
-  var parts = [{ text: buildBillExtractionPrompt() }];
-  for (var i = 0; i < pages.length; i++) {
-    var p = pages[i] || {};
-    var b64 = String(p.base64 || "").replace(/^data:[^;]+;base64,/, "").trim();
-    if (!b64 || b64.length > AI_MAX_BASE64_CHARS_PER_PAGE) continue;
-    var mime = String(p.mime_type || "image/jpeg");
-    if (mime !== "image/jpeg" && mime !== "image/png" && mime !== "image/webp") {
-      mime = "image/jpeg";
+  var prompt = buildBillExtractionPrompt();
+  var errors = [];
+
+  for (var k = 0; k < providers.length; k++) {
+    var provider = providers[k];
+    var out = null;
+    try {
+      if (provider === "groq") {
+        out = callGroqVision(getProp("GROQ_API_KEY"), prompt, pages);
+      } else if (provider === "openrouter") {
+        out = callOpenRouterVision(getProp("OPENROUTER_API_KEY"), prompt, pages);
+      } else if (provider === "mistral") {
+        out = callMistralVision(getProp("MISTRAL_API_KEY"), prompt, pages);
+      } else if (provider === "gemini") {
+        out = callGeminiVision(getProp("GEMINI_API_KEY"), prompt, pages);
+      }
+    } catch (err) {
+      out = { ok: false, error: provider + ": " + String(err) };
     }
-    parts.push({
-      inline_data: {
-        mime_type: mime,
-        data: b64
+
+    if (out && out.ok && out.parsed && Array.isArray(out.parsed.items)) {
+      cache.put(famCounterKey, String(famCount + 1), 21600);
+      cache.put(globalCounterKey, String(globCount + 1), 21600);
+      return {
+        ok: true,
+        engine: provider + "-ai",
+        model: out.model || provider,
+        store_name: String(out.parsed.store_name || "Local Store"),
+        order_id: String(out.parsed.order_id || "").toUpperCase(),
+        bill_date: String(out.parsed.bill_date || new Date().toISOString().slice(0, 10)),
+        total_amount: Number(out.parsed.total_amount) || 0,
+        items: out.parsed.items
+      };
+    }
+
+    errors.push(out && out.error ? out.error : provider + ": unknown error");
+  }
+
+  return { ok: false, error: errors.join(" | ") || "All AI providers temporarily busy." };
+}
+
+function buildOpenAiUserContent(prompt, pages) {
+  var content = [{ type: "text", text: prompt }];
+  for (var i = 0; i < pages.length; i++) {
+    content.push({
+      type: "image_url",
+      image_url: {
+        url: "data:" + pages[i].mime + ";base64," + pages[i].b64
       }
     });
   }
+  return content;
+}
 
-  if (parts.length < 2) {
-    return { ok: false, error: "Could not read bill image payload." };
+function callGroqVision(apiKey, prompt, pages) {
+  var lastErr = "";
+  var content = buildOpenAiUserContent(prompt, pages);
+  for (var i = 0; i < GROQ_MODELS.length; i++) {
+    var model = GROQ_MODELS[i];
+    var res = UrlFetchApp.fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "post",
+      contentType: "application/json",
+      headers: { Authorization: "Bearer " + apiKey },
+      payload: JSON.stringify({
+        model: model,
+        messages: [{ role: "user", content: content }],
+        temperature: 0.1,
+        max_completion_tokens: 4096,
+        response_format: { type: "json_object" }
+      }),
+      muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    var body = res.getContentText() || "";
+    if (code >= 200 && code < 300) {
+      var parsed = parseOpenAiJsonResponse(body);
+      if (parsed && Array.isArray(parsed.items)) {
+        return { ok: true, model: model, parsed: parsed };
+      }
+      lastErr = "groq(" + model + "): invalid JSON output";
+    } else {
+      lastErr = "groq(" + model + ") HTTP " + code + ": " + body.slice(0, 180);
+    }
   }
+  return { ok: false, error: lastErr };
+}
 
+function callOpenRouterVision(apiKey, prompt, pages) {
+  var content = buildOpenAiUserContent(prompt, pages);
+  var res = UrlFetchApp.fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      Authorization: "Bearer " + apiKey,
+      "HTTP-Referer": "https://vicky1985ai.github.io/smartpantry/",
+      "X-Title": "SmartPantry"
+    },
+    payload: JSON.stringify({
+      model: OPENROUTER_MODEL,
+      messages: [{ role: "user", content: content }],
+      temperature: 0.1,
+      max_tokens: 4096
+    }),
+    muteHttpExceptions: true
+  });
+  var code = res.getResponseCode();
+  var body = res.getContentText() || "";
+  if (code >= 200 && code < 300) {
+    var parsed = parseOpenAiJsonResponse(body);
+    if (parsed && Array.isArray(parsed.items)) {
+      var outer = JSON.parse(body);
+      return { ok: true, model: (outer && outer.model) || OPENROUTER_MODEL, parsed: parsed };
+    }
+    return { ok: false, error: "openrouter: invalid JSON output" };
+  }
+  return { ok: false, error: "openrouter HTTP " + code + ": " + body.slice(0, 180) };
+}
+
+function callMistralVision(apiKey, prompt, pages) {
+  var content = buildOpenAiUserContent(prompt, pages);
+  var res = UrlFetchApp.fetch("https://api.mistral.ai/v1/chat/completions", {
+    method: "post",
+    contentType: "application/json",
+    headers: { Authorization: "Bearer " + apiKey },
+    payload: JSON.stringify({
+      model: MISTRAL_MODEL,
+      messages: [{ role: "user", content: content }],
+      temperature: 0.1,
+      max_tokens: 4096
+    }),
+    muteHttpExceptions: true
+  });
+  var code = res.getResponseCode();
+  var body = res.getContentText() || "";
+  if (code >= 200 && code < 300) {
+    var parsed = parseOpenAiJsonResponse(body);
+    if (parsed && Array.isArray(parsed.items)) {
+      return { ok: true, model: MISTRAL_MODEL, parsed: parsed };
+    }
+    return { ok: false, error: "mistral: invalid JSON output" };
+  }
+  return { ok: false, error: "mistral HTTP " + code + ": " + body.slice(0, 180) };
+}
+
+function callGeminiVision(apiKey, prompt, pages) {
+  var parts = [{ text: prompt }];
+  for (var i = 0; i < pages.length; i++) {
+    parts.push({
+      inline_data: {
+        mime_type: pages[i].mime,
+        data: pages[i].b64
+      }
+    });
+  }
   var payload = {
     contents: [{ role: "user", parts: parts }],
     generationConfig: {
@@ -153,8 +322,7 @@ function handleAiBillScan(data) {
       responseMimeType: "application/json"
     }
   };
-
-  var lastError = "";
+  var lastErr = "";
   for (var m = 0; m < GEMINI_MODELS.length; m++) {
     var model = GEMINI_MODELS[m];
     var url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(apiKey);
@@ -165,52 +333,67 @@ function handleAiBillScan(data) {
       muteHttpExceptions: true
     });
     var code = res.getResponseCode();
-    var bodyText = res.getContentText() || "";
-
+    var body = res.getContentText() || "";
     if (code >= 200 && code < 300) {
-      var parsed = parseGeminiJsonResponse(bodyText);
+      var parsed = parseGeminiJsonResponse(body);
       if (parsed && Array.isArray(parsed.items)) {
-        cache.put(famCounterKey, String(famCount + 1), 21600);
-        cache.put(globalCounterKey, String(globCount + 1), 21600);
-        return {
-          ok: true,
-          engine: "gemini-ai",
-          model: model,
-          store_name: String(parsed.store_name || "Local Store"),
-          order_id: String(parsed.order_id || "").toUpperCase(),
-          bill_date: String(parsed.bill_date || new Date().toISOString().slice(0, 10)),
-          total_amount: Number(parsed.total_amount) || 0,
-          items: parsed.items
-        };
+        return { ok: true, model: model, parsed: parsed };
       }
-      lastError = "AI returned unexpected JSON format.";
+      lastErr = "gemini(" + model + "): invalid JSON output";
       break;
     }
-
-    lastError = "Gemini HTTP " + code + ": " + bodyText.slice(0, 220);
-    // Only retry next model on quota/model-not-found errors
+    lastErr = "gemini(" + model + ") HTTP " + code + ": " + body.slice(0, 180);
     if (code !== 404 && code !== 429 && code !== 503) {
       break;
     }
   }
+  return { ok: false, error: lastErr };
+}
 
-  return { ok: false, error: lastError || "AI service temporarily busy." };
+function parseOpenAiJsonResponse(bodyText) {
+  var outer = JSON.parse(bodyText);
+  var msg = outer && outer.choices && outer.choices[0] && outer.choices[0].message;
+  if (!msg) return null;
+  var text = "";
+  if (typeof msg.content === "string") {
+    text = msg.content;
+  } else if (Array.isArray(msg.content)) {
+    for (var i = 0; i < msg.content.length; i++) {
+      if (msg.content[i] && msg.content[i].text) text += msg.content[i].text;
+    }
+  }
+  return extractJsonObject(text);
 }
 
 function parseGeminiJsonResponse(bodyText) {
   var outer = JSON.parse(bodyText);
-  var candidateText = "";
+  var text = "";
   if (outer && outer.candidates && outer.candidates[0] && outer.candidates[0].content && outer.candidates[0].content.parts) {
     var rparts = outer.candidates[0].content.parts;
     for (var i = 0; i < rparts.length; i++) {
-      if (rparts[i] && rparts[i].text) {
-        candidateText += rparts[i].text;
-      }
+      if (rparts[i] && rparts[i].text) text += rparts[i].text;
     }
   }
-  if (!candidateText) return null;
-  var cleaned = candidateText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
-  return JSON.parse(cleaned);
+  return extractJsonObject(text);
+}
+
+function extractJsonObject(rawText) {
+  if (!rawText) return null;
+  var cleaned = String(rawText)
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch (e) {
+    var firstBrace = cleaned.indexOf("{");
+    var lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    return null;
+  }
 }
 
 function buildBillExtractionPrompt() {
@@ -276,10 +459,31 @@ function buildBillExtractionPrompt() {
   ].join("\n");
 }
 
+function testAI() {
+  var providers = getConfiguredProviders();
+  Logger.log("Configured AI providers: " + JSON.stringify(providers));
+  if (providers.indexOf("groq") !== -1) {
+    var r = UrlFetchApp.fetch("https://api.groq.com/openai/v1/models", {
+      headers: { Authorization: "Bearer " + getProp("GROQ_API_KEY") },
+      muteHttpExceptions: true
+    });
+    Logger.log("Groq check HTTP " + r.getResponseCode());
+  }
+  if (providers.indexOf("openrouter") !== -1) {
+    var r2 = UrlFetchApp.fetch("https://openrouter.ai/api/v1/auth/key", {
+      headers: { Authorization: "Bearer " + getProp("OPENROUTER_API_KEY") },
+      muteHttpExceptions: true
+    });
+    Logger.log("OpenRouter check HTTP " + r2.getResponseCode());
+  }
+}
+
 function doGet() {
+  var providers = getConfiguredProviders();
   return jsonResponse({
-    status: "SmartPantry Insights & AI Endpoint Ready",
-    ai_ready: Boolean(getGeminiApiKey())
+    status: "SmartPantry Insights & Multi-AI Endpoint Ready",
+    ai_ready: providers.length > 0,
+    providers: providers
   });
 }
 
