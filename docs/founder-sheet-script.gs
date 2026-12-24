@@ -27,8 +27,8 @@ var AI_DAILY_GLOBAL_LIMIT = 300;
 var AI_MAX_PAGES = 5;
 var AI_MAX_BASE64_CHARS_PER_PAGE = 5500000; // ~4 MB JPEG per page
 
-var GROQ_MODELS = [
-  "meta-llama/llama-4-scout-17b-16e-instruct"
+var GROQ_FALLBACK_MODELS = [
+  "qwen/qwen3.8-27b"
 ];
 var OPENROUTER_MODELS = [
   "google/gemma-4-31b-it:free",
@@ -37,7 +37,10 @@ var OPENROUTER_MODELS = [
   "nvidia/nemotron-3.5-super-vl:free",
   "openrouter/free"
 ];
-var MISTRAL_MODEL = "pixtral-12b-2409";
+var MISTRAL_MODELS = [
+  "mistral-small-latest",
+  "pixtral-12b-2409"
+];
 var GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
 
 function getProp(name) {
@@ -47,9 +50,9 @@ function getProp(name) {
 
 function getConfiguredProviders() {
   var list = [];
-  if (getProp("OPENROUTER_API_KEY")) list.push("openrouter");
   if (getProp("GROQ_API_KEY")) list.push("groq");
   if (getProp("MISTRAL_API_KEY")) list.push("mistral");
+  if (getProp("OPENROUTER_API_KEY")) list.push("openrouter");
   if (getProp("GEMINI_API_KEY")) list.push("gemini");
   return list;
 }
@@ -220,11 +223,73 @@ function buildOpenAiUserContent(prompt, pages) {
   return content;
 }
 
+function getGroqVisionModels(apiKey) {
+  var cache = CacheService.getScriptCache();
+  var cached = cache.get("groq_vision_models_v1");
+  var best = cache.get("groq_best_vision_model");
+  if (cached) {
+    try {
+      var list = JSON.parse(cached);
+      if (Array.isArray(list) && list.length > 0) {
+        if (best && list.indexOf(best) > 0) {
+          list = [best].concat(list.filter(function (x) { return x !== best; }));
+        }
+        return list;
+      }
+    } catch (e) {}
+  }
+
+  try {
+    var res = UrlFetchApp.fetch("https://api.groq.com/openai/v1/models", {
+      method: "get",
+      headers: { Authorization: "Bearer " + apiKey },
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
+      var body = JSON.parse(res.getContentText() || "{}");
+      var items = Array.isArray(body.data) ? body.data : [];
+      var skipRe = /(whisper|orpheus|guard|safeguard|tts|playai|distil|compound|embed)/i;
+      var candidates = [];
+      for (var i = 0; i < items.length; i++) {
+        var id = items[i] && items[i].id ? String(items[i].id) : "";
+        if (!id || skipRe.test(id)) continue;
+        candidates.push(id);
+      }
+      var score = function (id) {
+        var s = id.toLowerCase();
+        if (s.indexOf("qwen3.8") !== -1) return 100;
+        if (s.indexOf("vl") !== -1 || s.indexOf("vision") !== -1) return 90;
+        if (s.indexOf("llama-4") !== -1 || s.indexOf("scout") !== -1 || s.indexOf("maverick") !== -1) return 80;
+        if (s.indexOf("qwen") !== -1) return 60;
+        if (s.indexOf("gemma") !== -1) return 50;
+        return 10;
+      };
+      candidates.sort(function (a, b) {
+        var diff = score(b) - score(a);
+        return diff !== 0 ? diff : a.localeCompare(b);
+      });
+      var top = candidates.slice(0, 4);
+      if (top.length > 0) {
+        cache.put("groq_vision_models_v1", JSON.stringify(top), 21600);
+        if (best && top.indexOf(best) > 0) {
+          top = [best].concat(top.filter(function (x) { return x !== best; }));
+        }
+        return top;
+      }
+    }
+  } catch (e) {}
+
+  return GROQ_FALLBACK_MODELS.slice();
+}
+
 function callGroqVision(apiKey, prompt, pages) {
   var errs = [];
   var content = buildOpenAiUserContent(prompt, pages);
-  for (var i = 0; i < GROQ_MODELS.length; i++) {
-    var model = GROQ_MODELS[i];
+  var models = getGroqVisionModels(apiKey);
+  var cache = CacheService.getScriptCache();
+
+  for (var i = 0; i < models.length; i++) {
+    var model = models[i];
     var res = UrlFetchApp.fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "post",
       contentType: "application/json",
@@ -242,11 +307,12 @@ function callGroqVision(apiKey, prompt, pages) {
     if (code >= 200 && code < 300) {
       var parsed = parseOpenAiJsonResponse(body);
       if (parsed && Array.isArray(parsed.items)) {
+        cache.put("groq_best_vision_model", model, 43200);
         return { ok: true, model: model, parsed: parsed };
       }
       errs.push("groq(" + model + "): invalid JSON");
     } else {
-      errs.push("groq(" + model + ") HTTP " + code + ": " + body.slice(0, 140));
+      errs.push("groq(" + model + ") HTTP " + code + ": " + body.slice(0, 120));
     }
   }
   return { ok: false, error: errs.join("; ") };
@@ -295,28 +361,37 @@ function callOpenRouterVision(apiKey, prompt, pages) {
 
 function callMistralVision(apiKey, prompt, pages) {
   var content = buildOpenAiUserContent(prompt, pages);
-  var res = UrlFetchApp.fetch("https://api.mistral.ai/v1/chat/completions", {
-    method: "post",
-    contentType: "application/json",
-    headers: { Authorization: "Bearer " + apiKey },
-    payload: JSON.stringify({
-      model: MISTRAL_MODEL,
-      messages: [{ role: "user", content: content }],
-      temperature: 0.1,
-      max_tokens: 4096
-    }),
-    muteHttpExceptions: true
-  });
-  var code = res.getResponseCode();
-  var body = res.getContentText() || "";
-  if (code >= 200 && code < 300) {
-    var parsed = parseOpenAiJsonResponse(body);
-    if (parsed && Array.isArray(parsed.items)) {
-      return { ok: true, model: MISTRAL_MODEL, parsed: parsed };
+  var errs = [];
+  for (var i = 0; i < MISTRAL_MODELS.length; i++) {
+    var model = MISTRAL_MODELS[i];
+    var res = UrlFetchApp.fetch("https://api.mistral.ai/v1/chat/completions", {
+      method: "post",
+      contentType: "application/json",
+      headers: { Authorization: "Bearer " + apiKey },
+      payload: JSON.stringify({
+        model: model,
+        messages: [{ role: "user", content: content }],
+        temperature: 0.1,
+        max_tokens: 6000
+      }),
+      muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    var body = res.getContentText() || "";
+    if (code >= 200 && code < 300) {
+      var parsed = parseOpenAiJsonResponse(body);
+      if (parsed && Array.isArray(parsed.items)) {
+        return { ok: true, model: model, parsed: parsed };
+      }
+      errs.push("mistral(" + model + "): invalid JSON");
+      continue;
     }
-    return { ok: false, error: "mistral: invalid JSON output" };
+    errs.push("mistral(" + model + ") HTTP " + code + ": " + body.slice(0, 120));
+    if (code !== 400 && code !== 404 && code !== 429 && code !== 500 && code !== 502 && code !== 503 && code !== 504) {
+      break;
+    }
   }
-  return { ok: false, error: "mistral HTTP " + code + ": " + body.slice(0, 180) };
+  return { ok: false, error: errs.join("; ") };
 }
 
 function callGeminiVision(apiKey, prompt, pages) {
@@ -507,10 +582,13 @@ function testAI() {
 
 function doGet() {
   var providers = getConfiguredProviders();
+  var groqKey = getProp("GROQ_API_KEY");
+  var groqModels = groqKey ? getGroqVisionModels(groqKey) : [];
   return jsonResponse({
     status: "SmartPantry Insights & Multi-AI Endpoint Ready",
     ai_ready: providers.length > 0,
-    providers: providers
+    providers: providers,
+    groq_models: groqModels
   });
 }
 
