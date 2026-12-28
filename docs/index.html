@@ -693,6 +693,20 @@
           </div>
         </div>
         <div>
+          <label class="block text-slate-600 mb-1">Club / Group Name <span class="text-[10px] font-normal text-slate-400">(auto-clubs brands under one card)</span></label>
+          <input type="text" id="add-group" placeholder="e.g. Tea Leaves, Arhar / Toor Dal (leave blank for auto)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Low Alert Limit (Total)</label>
+            <input type="number" step="0.01" id="add-min-threshold" value="1" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Rate (₹ / kg, L, or pcs)</label>
+            <input type="number" step="0.01" id="add-rate" placeholder="Optional e.g. 200" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+        </div>
+        <div>
           <label class="block text-slate-600 mb-1">Stock Status</label>
           <div class="grid grid-cols-3 gap-2">
             <label class="border border-slate-200 p-2 rounded-xl flex items-center space-x-1.5 cursor-pointer"><input type="radio" name="add-status" value="in_stock" checked /><span>🟢 In Stock</span></label>
@@ -718,8 +732,12 @@
       <input type="hidden" id="edit-id" />
       <div class="space-y-3 text-xs font-semibold">
         <div>
-          <label class="block text-slate-600 mb-1">Product Name</label>
+          <label class="block text-slate-600 mb-1">Product Name (As Per Brand)</label>
           <input type="text" id="edit-name" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold" />
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Club / Group Name <span class="text-[10px] font-normal text-slate-400">(change to club or unclub brands)</span></label>
+          <input type="text" id="edit-group" placeholder="e.g. Tea Leaves" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
         </div>
         <div>
           <div class="flex items-center justify-between mb-1">
@@ -745,7 +763,7 @@
         <div class="grid grid-cols-3 gap-3">
           <div>
             <label class="block text-slate-600 mb-1">Quantity</label>
-            <input type="number" step="0.1" id="edit-qty" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" />
+            <input type="number" step="0.01" id="edit-qty" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" />
           </div>
           <div>
             <label class="block text-slate-600 mb-1">Unit</label>
@@ -757,8 +775,12 @@
           </div>
           <div>
             <label class="block text-slate-600 mb-1">Low Alert At</label>
-            <input type="number" step="0.1" id="edit-min-threshold" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+            <input type="number" step="0.01" id="edit-min-threshold" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
           </div>
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Rate (₹ / kg, L, or pcs)</label>
+          <input type="number" step="0.01" id="edit-rate" placeholder="Optional e.g. 200" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
         </div>
         <div>
           <div class="flex items-center justify-between mb-1">
@@ -766,6 +788,20 @@
             <button type="button" onclick="openAddLocationModal()" class="text-brand-600 hover:underline text-[11px] font-bold">+ New Location</button>
           </div>
           <select id="edit-location" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"></select>
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Club / Group Name <span class="text-[10px] font-normal text-slate-400">(auto-clubs brands under one card)</span></label>
+          <input type="text" id="add-group" placeholder="e.g. Tea Leaves, Arhar / Toor Dal (leave blank for auto)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-600 mb-1">Low Alert Limit (Total)</label>
+            <input type="number" step="0.01" id="add-min-threshold" value="1" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
+          <div>
+            <label class="block text-slate-600 mb-1">Rate (₹ / kg, L, or pcs)</label>
+            <input type="number" step="0.01" id="add-rate" placeholder="Optional e.g. 200" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+          </div>
         </div>
         <div>
           <label class="block text-slate-600 mb-1">Stock Status</label>
@@ -1078,6 +1114,42 @@
           <i data-lucide="check-check" class="w-4 h-4"></i>
           <span>Yes, Sync Selected Items</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: SET GROUP ALERT LIMIT ================= -->
+  <div id="modal-alert-limit" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="text-base font-extrabold text-slate-900">🔔 Low Stock Alert Limit</h3>
+          <p id="alert-limit-subtitle" class="text-[11px] text-slate-500 mt-0.5"></p>
+        </div>
+        <button type="button" onclick="closeAlertLimitModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <input type="hidden" id="alert-limit-group" />
+      <p class="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+        SmartPantry alerts you only when the <b>combined total</b> of all brands drops at or below this limit (set <b>0</b> to disable alerts).
+      </p>
+      <div class="grid grid-cols-2 gap-3 text-xs font-semibold">
+        <div>
+          <label class="block text-slate-600 mb-1">Alert Below / At</label>
+          <input type="number" step="0.01" min="0" id="alert-limit-value" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-bold" />
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">Unit</label>
+          <select id="alert-limit-unit" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+            <option value="g">g</option><option value="kg">kg</option>
+            <option value="ml">ml</option><option value="L">L</option>
+            <option value="pcs">pcs</option><option value="pack">pack</option>
+            <option value="bottle">bottle</option><option value="box">box</option>
+          </select>
+        </div>
+      </div>
+      <div class="pt-2 flex justify-end space-x-2">
+        <button type="button" onclick="closeAlertLimitModal()" class="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold">Cancel</button>
+        <button type="button" onclick="submitAlertLimit()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-md">Save Alert Limit</button>
       </div>
     </div>
   </div>

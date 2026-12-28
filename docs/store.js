@@ -155,6 +155,7 @@
         shopping_list: {},
         members: {}
       },
+      group_alerts: {},
       settings: {
         share_anonymous_insights: p.share_anonymous_insights !== false,
         consent_accepted_at: ts
@@ -180,6 +181,7 @@
       if (!parsed.locations || parsed.locations.length === 0) parsed.locations = cloneDefaults(DEFAULT_LOCATIONS, nowIso());
       if (!parsed.categories || parsed.categories.length === 0) parsed.categories = cloneDefaults(DEFAULT_CATEGORIES, nowIso());
       if (!Array.isArray(parsed.synced_orders)) parsed.synced_orders = [];
+      if (!parsed.group_alerts || typeof parsed.group_alerts !== "object") parsed.group_alerts = {};
       return parsed;
     } catch (e) {
       return null;
@@ -490,18 +492,33 @@
       data.locations.push({ id: makeId("loc"), name: location, icon: "📍", created_at: ts, updated_at: ts });
     }
 
+    const unit = normalizeUnit(itemData.unit || "kg");
+    const explicitGroup = String(itemData.item_group || "").trim();
+    const norm = normalizeGroceryItem(name, itemData.brand || "");
+    const itemGroup = explicitGroup || norm.canonical_name || name;
+    const explicitRate = Number(itemData.rate_per_std_unit);
+    const stdUnitDefault = unit === "g" ? "kg" : (unit === "ml" ? "L" : unit);
+    const stdUnit = normalizeUnit(itemData.std_unit || stdUnitDefault);
+    let ratePerStd = Number.isFinite(explicitRate) && explicitRate > 0 ? Math.round(explicitRate * 100) / 100 : null;
+    if (!ratePerStd && Number(itemData.last_bought_price) > 0 && Number(itemData.quantity) > 0) {
+      ratePerStd = computeStandardUnitPrice(itemData.last_bought_price, itemData.quantity, unit).unit_price;
+    }
+
     const newItem = {
       id: makeId("inv"),
       name: name,
+      item_group: itemGroup,
       category: category,
       brand: (itemData.brand || "").trim(),
       preferred_brand: (itemData.preferred_brand || "").trim(),
       brand_reason: (itemData.brand_reason || "").trim(),
       quantity: itemData.quantity !== undefined ? Number(itemData.quantity) : 1.0,
-      unit: (itemData.unit || "kg").trim(),
+      unit: unit,
       status: itemData.status || "in_stock",
-      min_threshold: itemData.min_threshold !== undefined ? Number(itemData.min_threshold) : 1.0,
+      min_threshold: itemData.min_threshold !== undefined && !isNaN(Number(itemData.min_threshold)) ? Number(itemData.min_threshold) : 1.0,
       storage_location: location,
+      rate_per_std_unit: ratePerStd,
+      std_unit: stdUnit,
       last_bought_price: itemData.last_bought_price || null,
       last_bought_store: itemData.last_bought_store || null,
       last_bought_date: itemData.last_bought_date || null,
@@ -509,7 +526,7 @@
       updated_at: ts
     };
     data.inventory.push(newItem);
-    ensureAutoShoppingForStarredItem(data, newItem, `${userName} (⭐ Staple)`);
+    syncGroupShoppingStatus(data, itemGroup, `${userName} (⭐ Staple)`);
     appendActivity(data, userName, "inventory_add", `Added '${newItem.name}' (${newItem.quantity} ${newItem.unit}) to ${newItem.storage_location}.`);
     save(data);
     return newItem;
@@ -538,8 +555,9 @@
     }
 
     const editable = [
-      "name", "category", "brand", "preferred_brand", "brand_reason",
+      "name", "item_group", "category", "brand", "preferred_brand", "brand_reason",
       "quantity", "unit", "status", "min_threshold", "storage_location",
+      "rate_per_std_unit", "std_unit",
       "last_bought_price", "last_bought_store", "last_bought_date"
     ];
     editable.forEach((field) => {
@@ -547,6 +565,16 @@
         item[field] = updates[field];
       }
     });
+    if (updates.unit) {
+      item.unit = normalizeUnit(updates.unit);
+      if (!updates.std_unit) {
+        item.std_unit = item.unit === "g" ? "kg" : (item.unit === "ml" ? "L" : item.unit);
+      }
+    }
+    if (updates.item_group !== undefined) {
+      const gTrim = String(updates.item_group || "").trim();
+      item.item_group = gTrim || normalizeGroceryItem(item.name, item.brand || "").canonical_name || item.name;
+    }
     item.updated_by = userName;
     item.updated_at = ts;
 
@@ -561,7 +589,7 @@
       }
     });
 
-    ensureAutoShoppingForStarredItem(data, item, `${userName} (⭐ Auto)`);
+    syncGroupShoppingStatus(data, getItemGroupName(item), `${userName} (⭐ Auto)`);
     appendActivity(data, userName, "inventory_update", `${userName} updated '${item.name}'.`);
     save(data);
     return item;
@@ -627,7 +655,7 @@
     item.updated_by = userName;
     item.updated_at = ts;
 
-    ensureAutoShoppingForStarredItem(data, item, `${userName} (⭐ Auto)`);
+    syncGroupShoppingStatus(data, getItemGroupName(item), `${userName} (⭐ Auto)`);
     appendActivity(data, userName, "consumed", desc);
     save(data);
     return item;
@@ -695,8 +723,29 @@
     const activeShopIds = new Set(
       data.shopping_list.filter((s) => Number(s.is_bought) === 0 && s.inventory_id).map((s) => String(s.inventory_id))
     );
-    return data.inventory
-      .filter((it) => ["low", "out_of_stock"].includes(it.status) && !activeShopIds.has(String(it.id)) && !activeShopNames.has(it.name.toLowerCase()))
+    const groups = buildClubbedGroupsFromData(data);
+    return groups
+      .filter((g) => {
+        if (!["low", "out_of_stock"].includes(g.group_status)) return false;
+        const groupInList = activeShopNames.has(g.group_key);
+        const anyLotInList = g.lots.some((lt) => activeShopIds.has(String(lt.id)) || activeShopNames.has((lt.name || "").toLowerCase()));
+        return !groupInList && !anyLotInList;
+      })
+      .map((g) => {
+        const rep = g.preferred_lot || g.primary_lot;
+        return {
+          id: rep.id,
+          name: g.group_name,
+          item_group: g.group_name,
+          category: g.category,
+          storage_location: g.storage_location,
+          quantity: g.total_qty,
+          unit: g.display_unit,
+          status: g.group_status,
+          brand_count: g.lots.length,
+          preferred_brand: g.preferred_brand || ""
+        };
+      })
       .sort((a, b) => {
         if (a.status !== b.status) return a.status === "out_of_stock" ? -1 : 1;
         return a.name.localeCompare(b.name);
@@ -1115,6 +1164,287 @@
     return null;
   }
 
+  function getItemGroupName(item) {
+    if (!item) return "";
+    const explicit = String(item.item_group || "").trim();
+    if (explicit) return explicit;
+    return normalizeGroceryItem(item.name || "", item.brand || "").canonical_name || String(item.name || "").trim();
+  }
+
+  function deriveLotRateInfo(lot, priceHistory) {
+    const unit = normalizeUnit(lot.unit || "pcs");
+    const defaultStdUnit = unit === "g" ? "kg" : (unit === "ml" ? "L" : unit);
+    if (Number(lot.rate_per_std_unit) > 0) {
+      return {
+        rate: Math.round(Number(lot.rate_per_std_unit) * 100) / 100,
+        std_unit: normalizeUnit(lot.std_unit || defaultStdUnit)
+      };
+    }
+    if (Number(lot.last_bought_price) > 0 && Number(lot.quantity) > 0) {
+      const std = computeStandardUnitPrice(lot.last_bought_price, lot.quantity, unit);
+      return { rate: std.unit_price, std_unit: std.std_unit };
+    }
+    const gKey = getItemGroupName(lot).toLowerCase();
+    const bKey = String(lot.brand || "").trim().toLowerCase();
+    const matches = (priceHistory || []).filter((p) => {
+      if (!p || !p.item_name || Number(p.unit_price) <= 0) return false;
+      const pCanon = normalizeGroceryItem(p.item_name, p.brand || "").canonical_name.toLowerCase();
+      if (pCanon !== gKey) return false;
+      if (bKey) return String(p.brand || "").trim().toLowerCase() === bKey;
+      return true;
+    });
+    if (matches.length > 0) {
+      matches.sort((a, b) => String(b.bill_date || b.created_at || "").localeCompare(String(a.bill_date || a.created_at || "")));
+      return {
+        rate: Math.round(Number(matches[0].unit_price) * 100) / 100,
+        std_unit: normalizeUnit(matches[0].unit || defaultStdUnit)
+      };
+    }
+    return { rate: 0, std_unit: defaultStdUnit };
+  }
+
+  function buildClubbedGroupsFromData(data) {
+    if (!data || !Array.isArray(data.inventory)) return [];
+    const alerts = data.group_alerts || {};
+    const prices = data.price_history || [];
+    const byKey = {};
+
+    data.inventory.forEach((lot) => {
+      if (!lot || !lot.name) return;
+      const gName = getItemGroupName(lot);
+      const gKey = gName.toLowerCase();
+      if (!byKey[gKey]) {
+        byKey[gKey] = {
+          group_name: gName,
+          group_key: gKey,
+          lots: []
+        };
+      }
+      byKey[gKey].lots.push(lot);
+    });
+
+    return Object.values(byKey).map((g) => {
+      const enrichedLots = g.lots.map((lot) => {
+        const rateInfo = deriveLotRateInfo(lot, prices);
+        const qty = Number(lot.quantity) || 0;
+        const unit = normalizeUnit(lot.unit || "pcs");
+        let stockValue = 0;
+        if (qty > 0 && rateInfo.rate > 0) {
+          const qtyInRateUnit = convertQuantity(qty, unit, rateInfo.std_unit);
+          stockValue = Math.round(((qtyInRateUnit !== null ? qtyInRateUnit : qty) * rateInfo.rate) * 100) / 100;
+        }
+        return Object.assign({}, lot, {
+          unit: unit,
+          quantity: qty,
+          rate_per_std_unit: rateInfo.rate,
+          std_unit: rateInfo.std_unit,
+          stock_value: stockValue
+        });
+      });
+
+      const activeLots = enrichedLots.filter((l) => l.quantity > 0);
+      const finishedLots = enrichedLots.filter((l) => l.quantity <= 0);
+      const primaryLot = activeLots[0] || enrichedLots[0];
+      const preferredLot = enrichedLots.find((l) => l.preferred_brand && l.preferred_brand.trim()) || null;
+
+      // Determine dimension across lots (weight vs volume vs count)
+      const activeOrAll = activeLots.length > 0 ? activeLots : enrichedLots;
+      const allWeight = activeOrAll.every((l) => l.unit === "g" || l.unit === "kg");
+      const allVolume = activeOrAll.every((l) => l.unit === "ml" || l.unit === "L");
+
+      let totalQty = 0;
+      let displayUnit = primaryLot.unit;
+      let rateUnit = allWeight ? "kg" : (allVolume ? "L" : primaryLot.std_unit);
+
+      if (allWeight) {
+        const totalGrams = activeLots.reduce((acc, l) => acc + (convertQuantity(l.quantity, l.unit, "g") || 0), 0);
+        if (totalGrams > 0 && totalGrams < 1000) {
+          totalQty = Math.round(totalGrams * 1000) / 1000;
+          displayUnit = "g";
+        } else {
+          totalQty = Math.round((totalGrams / 1000) * 1000) / 1000;
+          displayUnit = totalGrams === 0 ? (primaryLot.unit || "kg") : "kg";
+        }
+      } else if (allVolume) {
+        const totalMl = activeLots.reduce((acc, l) => acc + (convertQuantity(l.quantity, l.unit, "ml") || 0), 0);
+        if (totalMl > 0 && totalMl < 1000) {
+          totalQty = Math.round(totalMl * 1000) / 1000;
+          displayUnit = "ml";
+        } else {
+          totalQty = Math.round((totalMl / 1000) * 1000) / 1000;
+          displayUnit = totalMl === 0 ? (primaryLot.unit || "L") : "L";
+        }
+      } else {
+        totalQty = Math.round(activeLots.reduce((acc, l) => {
+          const conv = convertQuantity(l.quantity, l.unit, primaryLot.unit);
+          return acc + (conv !== null ? conv : l.quantity);
+        }, 0) * 1000) / 1000;
+        displayUnit = primaryLot.unit;
+      }
+
+      // Weighted average rate & total stock value across active lots with valid prices
+      let totalStockValue = 0;
+      let pricedStdQty = 0;
+      let cheapestLot = null;
+
+      activeLots.forEach((l) => {
+        if (l.rate_per_std_unit > 0) {
+          const qStd = convertQuantity(l.quantity, l.unit, l.std_unit);
+          const effectiveQStd = qStd !== null ? qStd : l.quantity;
+          if (l.std_unit === rateUnit || enrichedLots.length === 1) {
+            totalStockValue += l.stock_value;
+            pricedStdQty += effectiveQStd;
+            if (enrichedLots.length === 1) rateUnit = l.std_unit;
+          }
+          if (!cheapestLot || l.rate_per_std_unit < cheapestLot.rate_per_std_unit) {
+            cheapestLot = l;
+          }
+        }
+      });
+
+      totalStockValue = Math.round(totalStockValue * 100) / 100;
+      const weightedAvgRate = pricedStdQty > 0 ? Math.round((totalStockValue / pricedStdQty) * 100) / 100 : 0;
+
+      // Group alert limit (explicit group_alerts wins, else primary lot's min_threshold)
+      const explicitAlert = alerts[g.group_key];
+      const alertThreshold = explicitAlert && Number(explicitAlert.threshold) >= 0
+        ? Number(explicitAlert.threshold)
+        : (Number(primaryLot.min_threshold) >= 0 ? Number(primaryLot.min_threshold) : 1);
+      const alertUnit = explicitAlert && explicitAlert.unit
+        ? normalizeUnit(explicitAlert.unit)
+        : primaryLot.unit;
+
+      let alertInDisplayUnit = convertQuantity(alertThreshold, alertUnit, displayUnit);
+      if (alertInDisplayUnit === null) alertInDisplayUnit = alertThreshold;
+
+      let groupStatus = "in_stock";
+      if (totalQty <= 0) {
+        groupStatus = "out_of_stock";
+      } else if (alertThreshold > 0 && totalQty <= alertInDisplayUnit) {
+        groupStatus = "low";
+      }
+
+      // Preserve manual mark_low override for single-lot items when user explicitly tapped Low
+      if (enrichedLots.length === 1 && primaryLot.status === "low" && totalQty > 0) {
+        groupStatus = "low";
+      }
+
+      return {
+        group_name: g.group_name,
+        group_key: g.group_key,
+        category: primaryLot.category || "Other",
+        storage_location: primaryLot.storage_location || "Kitchen Pantry",
+        lots: enrichedLots,
+        active_lots: activeLots,
+        finished_lots: finishedLots,
+        primary_lot: primaryLot,
+        preferred_lot: preferredLot,
+        preferred_brand: preferredLot ? preferredLot.preferred_brand : "",
+        brand_reason: preferredLot ? (preferredLot.brand_reason || "") : "",
+        total_qty: totalQty,
+        display_unit: displayUnit,
+        total_display: `${totalQty} ${displayUnit}`,
+        total_stock_value: totalStockValue,
+        weighted_avg_rate: weightedAvgRate,
+        rate_unit: rateUnit,
+        cheapest_lot: cheapestLot,
+        alert_threshold: alertThreshold,
+        alert_unit: alertUnit,
+        alert_display: `${alertThreshold} ${alertUnit}`,
+        group_status: groupStatus
+      };
+    }).sort((a, b) => a.group_name.localeCompare(b.group_name));
+  }
+
+  function getClubbedPantryGroups() {
+    const data = load();
+    return buildClubbedGroupsFromData(data);
+  }
+
+  function syncGroupShoppingStatus(data, groupName, actorLabel) {
+    if (!data || !groupName) return null;
+    const gKey = String(groupName).trim().toLowerCase();
+    const groups = buildClubbedGroupsFromData(data);
+    const group = groups.find((x) => x.group_key === gKey);
+    if (!group || !group.preferred_lot) return null;
+
+    if (["low", "out_of_stock"].includes(group.group_status)) {
+      const prefLot = group.preferred_lot;
+      const existing = data.shopping_list.find(
+        (s) => Number(s.is_bought) === 0 &&
+          (String(s.inventory_id) === String(prefLot.id) || s.item_name.toLowerCase() === group.group_key || s.item_name.toLowerCase() === (prefLot.name || "").toLowerCase())
+      );
+      if (existing) return existing;
+      const cheapest = findCheapestPrice(data, group.group_name);
+      const lStore = cheapest.store || prefLot.last_bought_store || null;
+      const lPrice = cheapest.price || prefLot.last_bought_price || null;
+      const ts = nowIso();
+      const shopEntry = {
+        id: makeId("shop"),
+        inventory_id: prefLot.id,
+        item_name: group.group_name,
+        preferred_brand: prefLot.preferred_brand,
+        quantity_needed: group.alert_threshold > 0 ? group.alert_threshold : 1,
+        unit: group.alert_unit || group.display_unit,
+        category: group.category || "Other",
+        store_recommendation: lStore ? `Buy from ${lStore}` : "",
+        lowest_price: lPrice,
+        lowest_store: lStore,
+        is_bought: 0,
+        added_by: actorLabel || `${getCurrentUserName()} (⭐ Auto)`,
+        created_at: ts,
+        updated_at: ts
+      };
+      data.shopping_list.unshift(shopEntry);
+      return shopEntry;
+    }
+    return null;
+  }
+
+  function setGroupAlertLimit(groupName, threshold, unit) {
+    const data = requireData();
+    const cleanName = String(groupName || "").trim();
+    if (!cleanName) throw new Error("Group name is required.");
+    const gKey = cleanName.toLowerCase();
+    const cleanVal = Math.max(0, Number(threshold) || 0);
+    const cleanUnit = normalizeUnit(unit || "kg");
+    const ts = nowIso();
+    const userName = getCurrentUserName();
+
+    if (!data.group_alerts || typeof data.group_alerts !== "object") data.group_alerts = {};
+    data.group_alerts[gKey] = {
+      group_name: cleanName,
+      threshold: cleanVal,
+      unit: cleanUnit,
+      updated_at: ts
+    };
+
+    // Keep single-lot min_threshold aligned for backwards compatibility
+    const groupLots = data.inventory.filter((x) => getItemGroupName(x).toLowerCase() === gKey);
+    if (groupLots.length === 1) {
+      const conv = convertQuantity(cleanVal, cleanUnit, groupLots[0].unit);
+      groupLots[0].min_threshold = conv !== null ? conv : cleanVal;
+      groupLots[0].updated_at = ts;
+    }
+
+    syncGroupShoppingStatus(data, cleanName, `${userName} (⭐ Auto)`);
+    appendActivity(data, userName, "alert_updated", `${userName} set low-stock alert for '${cleanName}' to ${cleanVal} ${cleanUnit}.`);
+    save(data);
+    return data.group_alerts[gKey];
+  }
+
+  function findLotInGroup(data, groupName, brandName) {
+    if (!data || !Array.isArray(data.inventory)) return null;
+    const gKey = String(groupName || "").trim().toLowerCase();
+    const bKey = String(brandName || "").trim().toLowerCase();
+    return data.inventory.find((x) => {
+      if (!x) return false;
+      const xg = getItemGroupName(x).toLowerCase();
+      const xb = String(x.brand || "").trim().toLowerCase();
+      return xg === gKey && xb === bKey;
+    }) || null;
+  }
+
   function importBillItems(storeName, billDate, totalAmount, items, orderMeta) {
     const data = requireData();
     if (!Array.isArray(data.synced_orders)) data.synced_orders = [];
@@ -1178,13 +1508,35 @@
         updated_at: ts
       });
 
-      const inv = findMatchingInventoryItem(data, canonicalName);
+      const inv = findLotInGroup(data, canonicalName, itemBrand);
 
       if (inv) {
         const invUnit = normalizeUnit(inv.unit || unit);
         const converted = convertQuantity(qty, unit, invUnit);
         const addQty = converted !== null ? converted : qty;
-        inv.quantity = Math.round(((Number(inv.quantity) || 0) + addQty) * 1000) / 1000;
+        const oldQty = Math.max(0, Number(inv.quantity) || 0);
+        const oldRateInfo = deriveLotRateInfo(inv, data.price_history);
+        const newQtyTotal = Math.round((oldQty + addQty) * 1000) / 1000;
+
+        // Weighted average rate on same-brand restock
+        if (std.unit_price > 0) {
+          if (oldQty > 0 && oldRateInfo.rate > 0 && oldRateInfo.std_unit === std.std_unit) {
+            const oldStdQty = convertQuantity(oldQty, invUnit, std.std_unit);
+            const newStdQty = convertQuantity(qty, unit, std.std_unit);
+            if (oldStdQty !== null && newStdQty !== null && (oldStdQty + newStdQty) > 0) {
+              const totalVal = oldStdQty * oldRateInfo.rate + newStdQty * std.unit_price;
+              inv.rate_per_std_unit = Math.round((totalVal / (oldStdQty + newStdQty)) * 100) / 100;
+            } else {
+              inv.rate_per_std_unit = std.unit_price;
+            }
+          } else {
+            inv.rate_per_std_unit = std.unit_price;
+          }
+          inv.std_unit = std.std_unit;
+        }
+
+        inv.item_group = canonicalName;
+        inv.quantity = newQtyTotal;
         inv.status = "in_stock";
         if (itemBrand) inv.brand = itemBrand;
         inv.last_bought_price = price;
@@ -1192,10 +1544,11 @@
         inv.last_bought_date = cleanDate;
         inv.updated_by = userName;
         inv.updated_at = ts;
-        updated.push(inv.name);
+        updated.push(itemBrand ? `${canonicalName} (${itemBrand})` : inv.name);
 
         data.shopping_list.forEach((s) => {
-          if (Number(s.is_bought) === 0 && (String(s.inventory_id) === String(inv.id) || s.item_name.toLowerCase() === inv.name.toLowerCase())) {
+          const sn = (s.item_name || "").toLowerCase();
+          if (Number(s.is_bought) === 0 && (String(s.inventory_id) === String(inv.id) || sn === inv.name.toLowerCase() || sn === canonicalName.toLowerCase())) {
             s.is_bought = 1;
             s.updated_at = ts;
           }
@@ -1205,9 +1558,13 @@
           data.categories.push({ id: makeId("cat"), name: cat, icon: "📦", created_at: ts, updated_at: ts });
         }
         const loc = norm.storage_location || "Kitchen Pantry";
+        const displayName = (it.raw_text && String(it.raw_text).trim().length >= 3 && String(it.raw_text).trim().length <= 40)
+          ? String(it.raw_text).replace(/^\d{4,8}\s+/, "").trim()
+          : canonicalName;
         const newInv = {
           id: makeId("inv"),
-          name: canonicalName,
+          name: displayName,
+          item_group: canonicalName,
           category: cat,
           brand: itemBrand,
           preferred_brand: "",
@@ -1217,6 +1574,8 @@
           status: "in_stock",
           min_threshold: 1,
           storage_location: loc,
+          rate_per_std_unit: std.unit_price > 0 ? std.unit_price : null,
+          std_unit: std.std_unit,
           last_bought_price: price,
           last_bought_store: cleanStore,
           last_bought_date: cleanDate,
@@ -1224,7 +1583,14 @@
           updated_at: ts
         };
         data.inventory.push(newInv);
-        created.push(canonicalName);
+        created.push(itemBrand ? `${canonicalName} (${itemBrand})` : canonicalName);
+
+        data.shopping_list.forEach((s) => {
+          if (Number(s.is_bought) === 0 && (s.item_name || "").toLowerCase() === canonicalName.toLowerCase()) {
+            s.is_bought = 1;
+            s.updated_at = ts;
+          }
+        });
       }
     });
 
@@ -1553,6 +1919,16 @@
       mergedOrders.push(ord);
     });
 
+    // Merge group_alerts by updated_at timestamp
+    const mergedAlerts = Object.assign({}, remote.group_alerts || {}, local.group_alerts || {});
+    const rAlerts = remote.group_alerts || {};
+    const lAlerts = local.group_alerts || {};
+    Object.keys(rAlerts).forEach((k) => {
+      if (!lAlerts[k] || String(rAlerts[k].updated_at || "") > String(lAlerts[k].updated_at || "")) {
+        mergedAlerts[k] = rAlerts[k];
+      }
+    });
+
     return {
       schema_version: "2.0",
       updated_at: nowIso(),
@@ -1566,6 +1942,7 @@
       synced_orders: mergedOrders.slice(0, 500),
       activity_log: activityMerged.slice(0, 100),
       deleted_ids: tombstones,
+      group_alerts: mergedAlerts,
       settings: localNewer ? local.settings : remote.settings
     };
   }
@@ -1629,6 +2006,10 @@
     computeStandardUnitPrice,
     normalizeGroceryItem,
     findMatchingInventoryItem,
+    getItemGroupName,
+    getClubbedPantryGroups,
+    setGroupAlertLimit,
+    findLotInGroup,
     exportBackupJSON,
     importBackupJSON,
     mergeFamilyData,

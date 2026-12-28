@@ -16,6 +16,8 @@
   let lastLoggedSearchMiss = "";
   let pendingGoogleUser = null;
   let pendingOrderDraft = null;
+  const expandedGroups = new Set();
+  const showFinishedGroups = new Set();
   const APP_PUBLIC_URL = "https://vicky1985ai.github.io/smartpantry/";
   const SHARED_INBOX_CACHE = "smartpantry-shared-inbox";
 
@@ -383,37 +385,84 @@
     filterInventory();
   };
 
+  window.toggleGroupExpand = function (groupKey) {
+    if (expandedGroups.has(groupKey)) expandedGroups.delete(groupKey);
+    else expandedGroups.add(groupKey);
+    filterInventory();
+  };
+
+  window.toggleFinishedLots = function (groupKey) {
+    if (showFinishedGroups.has(groupKey)) showFinishedGroups.delete(groupKey);
+    else showFinishedGroups.add(groupKey);
+    filterInventory();
+  };
+
   function filterInventory() {
-    const data = PantryStore.load();
-    if (!data) return;
+    const groups = PantryStore.getClubbedPantryGroups ? PantryStore.getClubbedPantryGroups() : [];
     const searchEl = document.getElementById("pantry-search");
     const clearBtn = document.getElementById("btn-clear-pantry-search");
     const rawVal = searchEl ? searchEl.value : "";
     if (clearBtn) clearBtn.classList.toggle("hidden", rawVal.length === 0);
 
     const q = rawVal.trim().toLowerCase();
-    const list = (data.inventory || []).filter((item) => {
-      if (currentCategory !== "All" && item.category !== currentCategory) return false;
-      if (currentStatus !== "All" && item.status !== currentStatus) return false;
+    const list = groups.filter((g) => {
+      if (currentCategory !== "All" && g.category !== currentCategory && !g.lots.some((l) => l.category === currentCategory)) {
+        return false;
+      }
+      if (currentStatus !== "All" && g.group_status !== currentStatus) return false;
       if (!q) return true;
-      return (
-        (item.name && item.name.toLowerCase().includes(q)) ||
-        (item.preferred_brand && item.preferred_brand.toLowerCase().includes(q)) ||
-        (item.brand && item.brand.toLowerCase().includes(q)) ||
-        (item.category && item.category.toLowerCase().includes(q)) ||
-        (item.storage_location && item.storage_location.toLowerCase().includes(q))
+      if (g.group_name.toLowerCase().includes(q)) return true;
+      if (g.category && g.category.toLowerCase().includes(q)) return true;
+      if (g.storage_location && g.storage_location.toLowerCase().includes(q)) return true;
+      if (g.preferred_brand && g.preferred_brand.toLowerCase().includes(q)) return true;
+      return g.lots.some((l) =>
+        (l.name && l.name.toLowerCase().includes(q)) ||
+        (l.brand && l.brand.toLowerCase().includes(q)) ||
+        (l.preferred_brand && l.preferred_brand.toLowerCase().includes(q)) ||
+        (l.storage_location && l.storage_location.toLowerCase().includes(q))
       );
     });
 
-    renderInventoryGrid(list);
+    renderInventoryGrid(list, q);
   }
 
-  function renderInventoryGrid(items) {
+  function renderBrandLotRow(lot, serialNo) {
+    const safeId = escapeAttr(lot.id);
+    const isFinished = (Number(lot.quantity) || 0) <= 0;
+    const isStarred = Boolean(lot.preferred_brand && lot.preferred_brand.trim());
+    const rateText = lot.rate_per_std_unit > 0
+      ? `₹${escapeHtml(lot.rate_per_std_unit)}/${escapeHtml(lot.std_unit)}`
+      : `<span class="text-slate-300">—</span>`;
+    const stepAmt = lot.unit === "g" || lot.unit === "ml" ? 100 : 1;
+
+    return `
+      <tr class="border-t border-slate-100 ${isFinished ? "bg-slate-50/70 opacity-70" : "bg-white"}">
+        <td class="py-1.5 px-1.5 text-slate-400 font-bold text-center align-top">${serialNo}</td>
+        <td class="py-1.5 px-1.5 align-top">
+          <div class="font-semibold text-slate-800 leading-tight">${escapeHtml(lot.name)}</div>
+          ${lot.brand ? `<div class="text-[10px] text-slate-500 font-medium">${escapeHtml(lot.brand)}${isStarred ? " ⭐" : ""}</div>` : (isStarred ? `<div class="text-[10px] text-amber-700 font-semibold">⭐ ${escapeHtml(lot.preferred_brand)}</div>` : "")}
+        </td>
+        <td class="py-1.5 px-1.5 font-extrabold text-slate-900 whitespace-nowrap align-top">${escapeHtml(lot.quantity)} ${escapeHtml(lot.unit)}</td>
+        <td class="py-1.5 px-1.5 text-slate-700 font-semibold whitespace-nowrap align-top">${rateText}</td>
+        <td class="py-1.5 px-1.5 text-right whitespace-nowrap align-top">
+          <div class="inline-flex items-center gap-0.5">
+            <button type="button" onclick="consumeItem('${safeId}', 'decrement', ${stepAmt})" title="Decrease -${stepAmt} ${escapeAttr(lot.unit)}" class="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded font-extrabold text-[10px]">-</button>
+            <button type="button" onclick="consumeItem('${safeId}', 'increment', ${stepAmt})" title="Increase +${stepAmt} ${escapeAttr(lot.unit)}" class="px-1.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded font-extrabold text-[10px]">+</button>
+            <button type="button" onclick="openStarModal('${safeId}')" title="Star Preferred Brand" class="p-0.5 ${isStarred ? "text-amber-500" : "text-slate-300 hover:text-amber-500"} text-[11px]">★</button>
+            <button type="button" onclick="openEditModal('${safeId}')" title="Edit Brand / Qty / Group" class="p-0.5 text-slate-400 hover:text-brand-600"><i data-lucide="edit-3" class="w-3 h-3"></i></button>
+            <button type="button" onclick="deleteInventoryItem('${safeId}')" title="Delete" class="p-0.5 text-slate-400 hover:text-rose-600"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+
+  function renderInventoryGrid(groups, activeSearch) {
     const container = document.getElementById("inventory-grid");
     const emptyMsg = document.getElementById("inventory-empty");
     if (!container) return;
 
-    if (!items || items.length === 0) {
+    if (!groups || groups.length === 0) {
       container.innerHTML = "";
       if (emptyMsg) emptyMsg.classList.remove("hidden");
       return;
@@ -423,53 +472,144 @@
     const data = PantryStore.load();
     const prices = (data && data.price_history) || [];
 
-    container.innerHTML = items.map((item) => {
-      const isLow = item.status === "low";
-      const isOut = item.status === "out_of_stock";
+    container.innerHTML = groups.map((g) => {
+      const isLow = g.group_status === "low";
+      const isOut = g.group_status === "out_of_stock";
       const statusBadge = isOut
         ? `<span class="bg-rose-100 text-rose-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🔴 Empty</span>`
         : isLow
           ? `<span class="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🟡 Low Stock</span>`
           : `<span class="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🟢 In Stock</span>`;
 
-      const isStarred = Boolean(item.preferred_brand && item.preferred_brand.trim());
-      const safeId = escapeAttr(item.id);
+      const isMulti = g.lots.length > 1;
+      const isExpanded = expandedGroups.has(g.group_key) || (Boolean(activeSearch) && isMulti);
+      const showFinished = showFinishedGroups.has(g.group_key);
+      const isStarred = Boolean(g.preferred_brand && g.preferred_brand.trim());
+      const primary = g.primary_lot;
+      const safePrimaryId = escapeAttr(primary.id);
+      const safeGroupKeyAttr = escapeAttr(g.group_key);
+      const safeGroupNameAttr = escapeAttr(g.group_name);
+      const safeCatAttr = escapeAttr(g.category);
+      const safeLocAttr = escapeAttr(g.storage_location);
+      const safeAlertUnitAttr = escapeAttr(g.alert_unit || g.display_unit);
+      const safeDispAttr = escapeAttr(g.total_display);
+      const safePrimaryUnitAttr = escapeAttr(primary.unit);
 
       const starBrand = isStarred
-        ? `<button type="button" onclick="openStarModal('${safeId}')" class="inline-flex items-center space-x-1 bg-amber-50 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-lg text-[11px] font-bold hover:bg-amber-100 transition text-left">
-            <span>⭐ ${escapeHtml(item.preferred_brand)}</span>
-            ${item.brand_reason ? `<span class="text-amber-700 font-normal">(${escapeHtml(item.brand_reason)})</span>` : ""}
+        ? `<button type="button" onclick="openStarModal('${escapeAttr((g.preferred_lot || primary).id)}')" class="inline-flex items-center space-x-1 bg-amber-50 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-lg text-[11px] font-bold hover:bg-amber-100 transition text-left">
+            <span>⭐ ${escapeHtml(g.preferred_brand)}</span>
+            ${g.brand_reason ? `<span class="text-amber-700 font-normal">(${escapeHtml(g.brand_reason)})</span>` : ""}
           </button>`
-        : `<button type="button" onclick="openStarModal('${safeId}')" class="inline-flex items-center space-x-1 text-slate-400 hover:text-amber-600 text-[11px] font-semibold">
+        : `<button type="button" onclick="openStarModal('${safePrimaryId}')" class="inline-flex items-center space-x-1 text-slate-400 hover:text-amber-600 text-[11px] font-semibold">
             <i data-lucide="star" class="w-3.5 h-3.5"></i><span>Star Preferred Brand</span>
           </button>`;
 
+      // Price Radar hint across all lots in group
       const matchedPrices = prices
-        .filter((p) => p.item_name && p.item_name.toLowerCase().includes((item.name || "").toLowerCase()))
+        .filter((p) => {
+          if (!p || !p.item_name) return false;
+          const pCanon = PantryStore.normalizeGroceryItem ? PantryStore.normalizeGroceryItem(p.item_name, p.brand || "").canonical_name.toLowerCase() : p.item_name.toLowerCase();
+          return pCanon === g.group_key;
+        })
         .sort((a, b) => (Number(a.unit_price) || 999999) - (Number(b.unit_price) || 999999));
 
-      const cheapestTip = matchedPrices.length > 0 && matchedPrices[0].price_paid > 0
-        ? `<div class="text-[11px] text-slate-500 flex items-center space-x-1 mt-1">
+      const cheapestTip = g.cheapest_lot && g.active_lots.length > 1
+        ? `<div class="text-[11px] text-slate-600 flex items-center space-x-1 mt-1">
             <i data-lucide="tag" class="w-3 h-3 text-brand-600"></i>
-            <span>Lowest: <b>₹${escapeHtml(matchedPrices[0].price_paid)}</b> @ ${escapeHtml(matchedPrices[0].store_name)}</span>
+            <span>Cheapest in stock: <b>${escapeHtml(g.cheapest_lot.brand || g.cheapest_lot.name)} (₹${escapeHtml(g.cheapest_lot.rate_per_std_unit)}/${escapeHtml(g.cheapest_lot.std_unit)})</b></span>
+          </div>`
+        : (matchedPrices.length > 0 && matchedPrices[0].unit_price > 0
+          ? `<div class="text-[11px] text-slate-500 flex items-center space-x-1 mt-1">
+              <i data-lucide="tag" class="w-3 h-3 text-brand-600"></i>
+              <span>Lowest: <b>₹${escapeHtml(matchedPrices[0].unit_price)}/${escapeHtml(matchedPrices[0].unit)}</b>${matchedPrices[0].brand ? ` (${escapeHtml(matchedPrices[0].brand)})` : ""} @ ${escapeHtml(matchedPrices[0].store_name)}</span>
+            </div>`
+          : "");
+
+      const brandCountBadge = isMulti
+        ? `<span class="bg-brand-50 text-brand-800 border border-brand-200 text-[10px] font-bold px-1.5 py-0.5 rounded-md">${g.active_lots.length} Brand${g.active_lots.length === 1 ? "" : "s"}</span>`
+        : (primary.brand ? `<span class="text-[10px] font-semibold text-slate-500">• ${escapeHtml(primary.brand)}</span>` : "");
+
+      const avgSummaryRow = g.weighted_avg_rate > 0
+        ? `<div class="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/50">
+            <span class="text-slate-600">Avg Rate: <b class="text-slate-900">₹${escapeHtml(g.weighted_avg_rate)}/${escapeHtml(g.rate_unit)}</b></span>
+            ${g.total_stock_value > 0 ? `<span class="text-slate-500">Value: <b class="text-emerald-700">₹${escapeHtml(g.total_stock_value)}</b></span>` : ""}
           </div>`
         : "";
+
+      const brandTableHtml = isMulti && isExpanded ? (() => {
+        const activeRows = g.active_lots.map((l, idx) => renderBrandLotRow(l, idx + 1)).join("");
+        const finishedRows = showFinished ? g.finished_lots.map((l, idx) => renderBrandLotRow(l, g.active_lots.length + idx + 1)).join("") : "";
+        const finishedToggle = g.finished_lots.length > 0
+          ? `<button type="button" onclick="toggleFinishedLots('${safeGroupKeyAttr}')" class="text-[10px] font-bold text-slate-500 hover:text-brand-700 hover:underline mt-1">
+              ${showFinished ? "Hide" : "Show"} ${g.finished_lots.length} finished brand${g.finished_lots.length === 1 ? "" : "s"} (0 ${escapeHtml(g.display_unit)})
+            </button>`
+          : "";
+        return `
+          <div class="mt-2 border border-slate-200 rounded-xl overflow-hidden bg-white">
+            <div class="overflow-x-auto">
+              <table class="w-full text-[11px]">
+                <thead class="bg-slate-100 text-slate-500 uppercase text-[9px] tracking-wide">
+                  <tr>
+                    <th class="py-1.5 px-1.5 text-center w-6">#</th>
+                    <th class="py-1.5 px-1.5 text-left">Item / Brand</th>
+                    <th class="py-1.5 px-1.5 text-left">Qty</th>
+                    <th class="py-1.5 px-1.5 text-left">Rate</th>
+                    <th class="py-1.5 px-1.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${activeRows || `<tr><td colspan="5" class="py-2 text-center text-slate-400 italic">No active brands in stock</td></tr>`}
+                  ${finishedRows}
+                </tbody>
+                <tfoot class="bg-emerald-50/70 border-t border-emerald-200 font-extrabold text-slate-900 text-[10px]">
+                  <tr>
+                    <td class="py-1.5 px-1.5" colspan="2">TOTAL AVAILABLE (${g.active_lots.length} active)</td>
+                    <td class="py-1.5 px-1.5 whitespace-nowrap">${escapeHtml(g.total_display)}</td>
+                    <td class="py-1.5 px-1.5 whitespace-nowrap" colspan="2">${g.weighted_avg_rate > 0 ? `Avg ₹${escapeHtml(g.weighted_avg_rate)}/${escapeHtml(g.rate_unit)}${g.total_stock_value > 0 ? ` • ₹${escapeHtml(g.total_stock_value)}` : ""}` : "—"}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+          ${finishedToggle}
+        `;
+      })() : "";
+
+      const footerButtons = isMulti
+        ? `<div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5 text-xs">
+            <button type="button" onclick="toggleGroupExpand('${safeGroupKeyAttr}')" class="flex-1 py-1.5 px-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition">
+              ${isExpanded ? "▲ Hide Brands" : `▼ View ${g.lots.length} Brands`}
+            </button>
+            <button type="button" onclick="openAddBrandModal('${safeGroupNameAttr}', '${safeCatAttr}', '${safeLocAttr}', '${safePrimaryUnitAttr}')" class="py-1.5 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold rounded-lg transition whitespace-nowrap">
+              + Brand
+            </button>
+          </div>`
+        : `<div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs">
+            <button type="button" onclick="consumeItem('${safePrimaryId}', 'decrement', ${primary.unit === "g" || primary.unit === "ml" ? 100 : 1})" class="flex-1 py-1.5 px-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold rounded-lg transition">${primary.unit === "g" || primary.unit === "ml" ? "-100" : "-1"}</button>
+            <button type="button" onclick="consumeItem('${safePrimaryId}', 'increment', ${primary.unit === "g" || primary.unit === "ml" ? 100 : 1})" class="flex-1 py-1.5 px-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold rounded-lg transition border border-emerald-200">${primary.unit === "g" || primary.unit === "ml" ? "+100" : "+1"}</button>
+            <button type="button" onclick="consumeItem('${safePrimaryId}', 'mark_low')" class="flex-1 py-1.5 px-1 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold rounded-lg transition">Low</button>
+            <button type="button" onclick="consumeItem('${safePrimaryId}', 'mark_out')" class="flex-1 py-1.5 px-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg transition">Empty</button>
+            <button type="button" onclick="openAddBrandModal('${safeGroupNameAttr}', '${safeCatAttr}', '${safeLocAttr}', '${safePrimaryUnitAttr}')" title="Add another brand under ${safeGroupNameAttr}" class="py-1.5 px-2 bg-slate-50 hover:bg-emerald-50 text-brand-700 border border-slate-200 font-bold rounded-lg transition">+Brand</button>
+          </div>`;
 
       return `
         <div class="bg-white rounded-2xl border ${isStarred ? "border-amber-200/80" : "border-slate-200"} p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between space-y-3">
           <div>
             <div class="flex items-start justify-between gap-2">
               <div class="flex-1 min-w-0">
-                <div class="flex items-center justify-between">
-                  <h3 class="font-bold text-slate-900 text-sm leading-snug truncate" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</h3>
-                  <div class="flex items-center space-x-1 ml-2 shrink-0">
-                    <button type="button" onclick="openEditModal('${safeId}')" title="Edit Item" class="p-1 text-slate-400 hover:text-brand-600 rounded-lg hover:bg-slate-100 transition">
+                <div class="flex items-center justify-between gap-1">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <h3 class="font-bold text-slate-900 text-sm leading-snug truncate" title="${escapeHtml(g.group_name)}">${escapeHtml(g.group_name)}</h3>
+                    ${brandCountBadge}
+                  </div>
+                  ${!isMulti ? `<div class="flex items-center space-x-1 ml-1 shrink-0">
+                    <button type="button" onclick="openEditModal('${safePrimaryId}')" title="Edit Item / Alert / Club" class="p-1 text-slate-400 hover:text-brand-600 rounded-lg hover:bg-slate-100 transition">
                       <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
                     </button>
-                    <button type="button" onclick="deleteInventoryItem('${safeId}')" title="Delete Item" class="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition">
+                    <button type="button" onclick="deleteInventoryItem('${safePrimaryId}')" title="Delete Item" class="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition">
                       <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                     </button>
-                  </div>
+                  </div>` : ""}
                 </div>
                 <div class="mt-1">${starBrand}</div>
               </div>
@@ -479,31 +619,31 @@
             <div class="mt-3 space-y-1.5 text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
               <div class="flex items-center justify-between">
                 <div>
-                  <span class="text-slate-400 text-[11px]">Stock:</span>
-                  <span class="font-extrabold text-slate-900 text-sm ml-1">${escapeHtml(item.quantity)} ${escapeHtml(item.unit)}</span>
+                  <span class="text-slate-400 text-[11px]">${isMulti ? "Total Available:" : "Stock:"}</span>
+                  <span class="font-extrabold text-slate-900 text-sm ml-1">${escapeHtml(g.total_display)}</span>
                 </div>
                 <div class="text-right">
-                  <span class="font-semibold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200 text-[11px]">${escapeHtml(item.category)}</span>
+                  <span class="font-semibold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200 text-[11px]">${escapeHtml(g.category)}</span>
                 </div>
               </div>
-              <div class="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/50">
-                <span class="text-slate-500 flex items-center space-x-1">
+              ${avgSummaryRow}
+              <div class="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/50 gap-2">
+                <span class="text-slate-500 flex items-center space-x-1 truncate">
                   <span>📍</span>
-                  <span class="font-medium text-slate-700">${escapeHtml(item.storage_location || "Kitchen Pantry")}</span>
+                  <span class="font-medium text-slate-700 truncate">${escapeHtml(g.storage_location || "Kitchen Pantry")}</span>
                 </span>
-                ${item.min_threshold ? `<span class="text-slate-400 text-[10px]">Alert below: ${escapeHtml(item.min_threshold)} ${escapeHtml(item.unit)}</span>` : ""}
+                <button type="button" onclick="openAlertLimitModal('${safeGroupNameAttr}', ${Number(g.alert_threshold) || 0}, '${safeAlertUnitAttr}', '${safeDispAttr}')"
+                  class="text-[10px] font-semibold text-brand-700 bg-white hover:bg-brand-50 border border-slate-200 hover:border-brand-300 px-1.5 py-0.5 rounded-md transition whitespace-nowrap shrink-0">
+                  🔔 Alert: ${g.alert_threshold > 0 ? escapeHtml(g.alert_display) : "Off"} ✎
+                </button>
               </div>
             </div>
 
             ${cheapestTip}
+            ${brandTableHtml}
           </div>
 
-          <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs">
-            <button type="button" onclick="consumeItem('${safeId}', 'decrement', 1)" class="flex-1 py-1.5 px-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold rounded-lg transition">-1</button>
-            <button type="button" onclick="consumeItem('${safeId}', 'increment', 1)" class="flex-1 py-1.5 px-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold rounded-lg transition border border-emerald-200">+1</button>
-            <button type="button" onclick="consumeItem('${safeId}', 'mark_low')" class="flex-1 py-1.5 px-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold rounded-lg transition">Low</button>
-            <button type="button" onclick="consumeItem('${safeId}', 'mark_out')" class="flex-1 py-1.5 px-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg transition">Empty</button>
-          </div>
+          ${footerButtons}
         </div>
       `;
     }).join("");
@@ -512,12 +652,11 @@
   }
 
   function updateStatusCounts() {
-    const data = PantryStore.load();
-    const all = (data && data.inventory) || [];
-    document.getElementById("count-all").textContent = all.length;
-    document.getElementById("count-in").textContent = all.filter((x) => x.status === "in_stock").length;
-    document.getElementById("count-low").textContent = all.filter((x) => x.status === "low").length;
-    document.getElementById("count-out").textContent = all.filter((x) => x.status === "out_of_stock").length;
+    const groups = PantryStore.getClubbedPantryGroups ? PantryStore.getClubbedPantryGroups() : [];
+    document.getElementById("count-all").textContent = groups.length;
+    document.getElementById("count-in").textContent = groups.filter((g) => g.group_status === "in_stock").length;
+    document.getElementById("count-low").textContent = groups.filter((g) => g.group_status === "low").length;
+    document.getElementById("count-out").textContent = groups.filter((g) => g.group_status === "out_of_stock").length;
   }
 
   window.consumeItem = function (id, action, amount) {
@@ -559,7 +698,55 @@
     document.getElementById("add-brand").value = "";
     document.getElementById("add-preferred-brand").value = "";
     document.getElementById("add-qty").value = "1";
+    const grp = document.getElementById("add-group");
+    if (grp) grp.value = "";
+    const minEl = document.getElementById("add-min-threshold");
+    if (minEl) minEl.value = "1";
+    const rateEl = document.getElementById("add-rate");
+    if (rateEl) rateEl.value = "";
     document.getElementById("modal-add-item").classList.remove("hidden");
+  };
+
+  window.openAddBrandModal = function (groupName, category, location, unit) {
+    window.openAddItemModal();
+    const grp = document.getElementById("add-group");
+    if (grp) grp.value = groupName || "";
+    if (category) document.getElementById("add-category").value = category;
+    if (location) document.getElementById("add-location").value = location;
+    if (unit) document.getElementById("add-unit").value = unit;
+    document.getElementById("add-name").focus();
+  };
+
+  window.openAlertLimitModal = function (groupName, currentVal, currentUnit, totalDisplay) {
+    document.getElementById("alert-limit-group").value = groupName || "";
+    document.getElementById("alert-limit-subtitle").textContent = `${groupName} • Current total: ${totalDisplay || "—"}`;
+    document.getElementById("alert-limit-value").value = currentVal != null ? currentVal : 1;
+    const unitSel = document.getElementById("alert-limit-unit");
+    if (unitSel && currentUnit) {
+      const opt = Array.from(unitSel.options).find((o) => o.value === currentUnit);
+      if (opt) unitSel.value = currentUnit;
+    }
+    document.getElementById("modal-alert-limit").classList.remove("hidden");
+    refreshIcons();
+  };
+
+  window.closeAlertLimitModal = function () {
+    document.getElementById("modal-alert-limit").classList.add("hidden");
+  };
+
+  window.submitAlertLimit = function () {
+    const groupName = document.getElementById("alert-limit-group").value.trim();
+    const val = parseFloat(document.getElementById("alert-limit-value").value);
+    const unit = document.getElementById("alert-limit-unit").value;
+    if (!groupName) return;
+    if (isNaN(val) || val < 0) return alert("Enter a valid number (0 or higher).");
+    PantryStore.setGroupAlertLimit(groupName, val, unit);
+    closeAlertLimitModal();
+    filterInventory();
+    updateStatusCounts();
+    renderShoppingList();
+    renderEmptyAndLowPicker();
+    scheduleBackgroundSync();
   };
   window.closeAddItemModal = function () {
     document.getElementById("modal-add-item").classList.add("hidden");
@@ -583,11 +770,14 @@
     const status = document.querySelector("input[name='add-status']:checked").value;
     const item = PantryStore.addInventoryItem({
       name: name,
+      item_group: (document.getElementById("add-group") && document.getElementById("add-group").value.trim()) || "",
       category: document.getElementById("add-category").value,
       brand: document.getElementById("add-brand").value.trim(),
       preferred_brand: document.getElementById("add-preferred-brand").value.trim(),
       quantity: parseFloat(document.getElementById("add-qty").value) || 1,
       unit: document.getElementById("add-unit").value,
+      min_threshold: (document.getElementById("add-min-threshold") ? parseFloat(document.getElementById("add-min-threshold").value) : 1) || 0,
+      rate_per_std_unit: (document.getElementById("add-rate") && parseFloat(document.getElementById("add-rate").value)) || null,
       storage_location: document.getElementById("add-location").value,
       status: status
     });
@@ -608,6 +798,8 @@
     populateDropdowns();
     document.getElementById("edit-id").value = item.id;
     document.getElementById("edit-name").value = item.name || "";
+    const editGroupEl = document.getElementById("edit-group");
+    if (editGroupEl) editGroupEl.value = item.item_group || (PantryStore.getItemGroupName ? PantryStore.getItemGroupName(item) : "");
     document.getElementById("edit-category").value = item.category || "";
     document.getElementById("edit-brand").value = item.brand || "";
     document.getElementById("edit-preferred-brand").value = item.preferred_brand || "";
@@ -615,6 +807,8 @@
     document.getElementById("edit-qty").value = item.quantity != null ? item.quantity : 1;
     document.getElementById("edit-unit").value = item.unit || "kg";
     document.getElementById("edit-min-threshold").value = item.min_threshold != null ? item.min_threshold : 1;
+    const editRateEl = document.getElementById("edit-rate");
+    if (editRateEl) editRateEl.value = item.rate_per_std_unit > 0 ? item.rate_per_std_unit : "";
     document.getElementById("edit-location").value = item.storage_location || "Kitchen Pantry";
 
     const statusVal = item.status || "in_stock";
@@ -636,15 +830,18 @@
     if (!name) return alert("Please enter item name.");
     const statusEl = Array.from(document.getElementsByName("edit-status")).find((r) => r.checked);
 
+    const rawRate = document.getElementById("edit-rate") ? parseFloat(document.getElementById("edit-rate").value) : NaN;
     PantryStore.updateInventoryItem(id, {
       name: name,
+      item_group: document.getElementById("edit-group") ? document.getElementById("edit-group").value.trim() : "",
       category: document.getElementById("edit-category").value,
       brand: document.getElementById("edit-brand").value.trim(),
       preferred_brand: document.getElementById("edit-preferred-brand").value.trim(),
       brand_reason: document.getElementById("edit-brand-reason").value.trim(),
       quantity: parseFloat(document.getElementById("edit-qty").value) || 0,
       unit: document.getElementById("edit-unit").value,
-      min_threshold: parseFloat(document.getElementById("edit-min-threshold").value) || 1,
+      min_threshold: !isNaN(parseFloat(document.getElementById("edit-min-threshold").value)) ? parseFloat(document.getElementById("edit-min-threshold").value) : 1,
+      rate_per_std_unit: Number.isFinite(rawRate) && rawRate > 0 ? rawRate : null,
       storage_location: document.getElementById("edit-location").value,
       status: statusEl ? statusEl.value : "in_stock"
     });
@@ -765,6 +962,8 @@
             <p class="font-bold text-slate-900 text-xs">${escapeHtml(it.name)}</p>
             <div class="flex items-center space-x-1.5 text-[10px] text-slate-500 mt-0.5">
               <span class="font-bold ${isOut ? "text-rose-600" : "text-amber-600"}">${isOut ? "🔴 Empty" : "🟡 Low"}</span>
+              <span>•</span>
+              <span>Total: ${escapeHtml(it.quantity)} ${escapeHtml(it.unit)}</span>
               <span>•</span>
               <span>${escapeHtml(brandTag)}</span>
             </div>
@@ -1192,6 +1391,9 @@
     list.innerHTML = items.map((it, idx) => {
       const checked = it.selected !== false ? "checked" : "";
       const match = findExistingInventoryMatch(it.name);
+      const dataNow = PantryStore.load();
+      const normInfo = PantryStore.normalizeGroceryItem ? PantryStore.normalizeGroceryItem(it.name, it.brand || "") : { canonical_name: it.name, brand: it.brand || "" };
+      const exactLot = PantryStore.findLotInGroup && dataNow ? PantryStore.findLotInGroup(dataNow, normInfo.canonical_name, it.brand || normInfo.brand || "") : null;
       const std = PantryStore.computeStandardUnitPrice
         ? PantryStore.computeStandardUnitPrice(it.price_paid, it.quantity, it.unit)
         : { unit_price: 0, std_unit: it.unit };
@@ -1202,9 +1404,11 @@
         ? `<span class="text-[9px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-full">Non-grocery</span>`
         : "";
       const matchBadge = it.name && it.name.trim()
-        ? (match
-          ? `<span class="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full truncate max-w-[130px]" title="Merges into ${escapeAttr(match.name)}">Restocks: ${escapeHtml(match.name)}</span>`
-          : `<span class="text-[9px] font-bold text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded-full">New item</span>`)
+        ? (exactLot
+          ? `<span class="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full truncate max-w-[140px]" title="Restocks ${escapeAttr(exactLot.name)}">Restocks: ${escapeHtml(exactLot.brand || exactLot.name)}</span>`
+          : (match
+            ? `<span class="text-[9px] font-bold text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded-full truncate max-w-[140px]" title="Clubs under ${escapeAttr(normInfo.canonical_name)}">Clubs into: ${escapeHtml(normInfo.canonical_name)}</span>`
+            : `<span class="text-[9px] font-bold text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded-full">New item</span>`))
         : "";
       return `
         <div class="bg-slate-50 p-2 rounded-xl text-xs space-y-1.5 ${it.is_grocery === false ? "opacity-80" : ""}">
