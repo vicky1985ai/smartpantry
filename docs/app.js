@@ -457,7 +457,7 @@
     `;
   }
 
-  function renderInventoryGrid(groups, activeSearch) {
+  function renderInventoryGrid(groups) {
     const container = document.getElementById("inventory-grid");
     const emptyMsg = document.getElementById("inventory-empty");
     if (!container) return;
@@ -475,19 +475,43 @@
     container.innerHTML = groups.map((g) => {
       const isLow = g.group_status === "low";
       const isOut = g.group_status === "out_of_stock";
-      const statusBadge = isOut
-        ? `<span class="bg-rose-100 text-rose-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🔴 Empty</span>`
+      const statusPill = isOut
+        ? `<span class="bg-rose-100 text-rose-800 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">Empty</span>`
         : isLow
-          ? `<span class="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🟡 Low Stock</span>`
-          : `<span class="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full">🟢 In Stock</span>`;
+          ? `<span class="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">Low</span>`
+          : `<span class="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">In Stock</span>`;
 
       const isMulti = g.lots.length > 1;
-      const isExpanded = expandedGroups.has(g.group_key) || (Boolean(activeSearch) && isMulti);
+      // Strict collapsed-by-default: ONLY expand when user taps View more
+      const isExpanded = expandedGroups.has(g.group_key);
+      const safeGroupKeyAttr = escapeAttr(g.group_key);
+
+      // Compact single-line header row (Item Name | Qty | Status | View more)
+      const headerRow = `
+        <div role="button" tabindex="0" onclick="toggleGroupExpand('${safeGroupKeyAttr}')"
+          class="px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none hover:bg-slate-50 transition">
+          <span class="flex-1 min-w-0 font-bold text-slate-900 text-xs sm:text-sm truncate" title="${escapeHtml(g.group_name)}">
+            ${escapeHtml(g.group_name)}${g.preferred_brand ? ` <span class="text-amber-500 text-[10px]">★</span>` : ""}${isMulti ? ` <span class="text-[10px] font-semibold text-slate-400">· ${g.active_lots.length}</span>` : ""}
+          </span>
+          <span class="shrink-0 font-extrabold text-slate-800 text-xs sm:text-sm whitespace-nowrap">${escapeHtml(g.total_display)}</span>
+          ${statusPill}
+          <span class="shrink-0 text-[11px] font-bold text-brand-700 whitespace-nowrap">${isExpanded ? "▲ Hide" : "▼ View more"}</span>
+        </div>
+      `;
+
+      if (!isExpanded) {
+        return `
+          <div class="bg-white rounded-xl border ${isOut ? "border-rose-200/80" : isLow ? "border-amber-200/80" : "border-slate-200"} overflow-hidden shadow-sm">
+            ${headerRow}
+          </div>
+        `;
+      }
+
+      // Expanded details drawer (only rendered after clicking View more)
       const showFinished = showFinishedGroups.has(g.group_key);
       const isStarred = Boolean(g.preferred_brand && g.preferred_brand.trim());
       const primary = g.primary_lot;
       const safePrimaryId = escapeAttr(primary.id);
-      const safeGroupKeyAttr = escapeAttr(g.group_key);
       const safeGroupNameAttr = escapeAttr(g.group_name);
       const safeCatAttr = escapeAttr(g.category);
       const safeLocAttr = escapeAttr(g.storage_location);
@@ -500,11 +524,10 @@
             <span>⭐ ${escapeHtml(g.preferred_brand)}</span>
             ${g.brand_reason ? `<span class="text-amber-700 font-normal">(${escapeHtml(g.brand_reason)})</span>` : ""}
           </button>`
-        : `<button type="button" onclick="openStarModal('${safePrimaryId}')" class="inline-flex items-center space-x-1 text-slate-400 hover:text-amber-600 text-[11px] font-semibold">
+        : `<button type="button" onclick="openStarModal('${safePrimaryId}')" class="inline-flex items-center space-x-1 text-slate-500 hover:text-amber-600 text-[11px] font-semibold">
             <i data-lucide="star" class="w-3.5 h-3.5"></i><span>Star Preferred Brand</span>
           </button>`;
 
-      // Price Radar hint across all lots in group
       const matchedPrices = prices
         .filter((p) => {
           if (!p || !p.item_name) return false;
@@ -514,29 +537,25 @@
         .sort((a, b) => (Number(a.unit_price) || 999999) - (Number(b.unit_price) || 999999));
 
       const cheapestTip = g.cheapest_lot && g.active_lots.length > 1
-        ? `<div class="text-[11px] text-slate-600 flex items-center space-x-1 mt-1">
+        ? `<div class="text-[11px] text-slate-600 flex items-center space-x-1">
             <i data-lucide="tag" class="w-3 h-3 text-brand-600"></i>
             <span>Cheapest in stock: <b>${escapeHtml(g.cheapest_lot.brand || g.cheapest_lot.name)} (₹${escapeHtml(g.cheapest_lot.rate_per_std_unit)}/${escapeHtml(g.cheapest_lot.std_unit)})</b></span>
           </div>`
         : (matchedPrices.length > 0 && matchedPrices[0].unit_price > 0
-          ? `<div class="text-[11px] text-slate-500 flex items-center space-x-1 mt-1">
+          ? `<div class="text-[11px] text-slate-500 flex items-center space-x-1">
               <i data-lucide="tag" class="w-3 h-3 text-brand-600"></i>
               <span>Lowest: <b>₹${escapeHtml(matchedPrices[0].unit_price)}/${escapeHtml(matchedPrices[0].unit)}</b>${matchedPrices[0].brand ? ` (${escapeHtml(matchedPrices[0].brand)})` : ""} @ ${escapeHtml(matchedPrices[0].store_name)}</span>
             </div>`
           : "");
 
-      const brandCountBadge = isMulti
-        ? `<span class="bg-brand-50 text-brand-800 border border-brand-200 text-[10px] font-bold px-1.5 py-0.5 rounded-md">${g.active_lots.length} Brand${g.active_lots.length === 1 ? "" : "s"}</span>`
-        : (primary.brand ? `<span class="text-[10px] font-semibold text-slate-500">• ${escapeHtml(primary.brand)}</span>` : "");
-
       const avgSummaryRow = g.weighted_avg_rate > 0
-        ? `<div class="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/50">
-            <span class="text-slate-600">Avg Rate: <b class="text-slate-900">₹${escapeHtml(g.weighted_avg_rate)}/${escapeHtml(g.rate_unit)}</b></span>
+        ? `<div class="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/60">
+            <span class="text-slate-600">Weighted Avg: <b class="text-slate-900">₹${escapeHtml(g.weighted_avg_rate)}/${escapeHtml(g.rate_unit)}</b></span>
             ${g.total_stock_value > 0 ? `<span class="text-slate-500">Value: <b class="text-emerald-700">₹${escapeHtml(g.total_stock_value)}</b></span>` : ""}
           </div>`
         : "";
 
-      const brandTableHtml = isMulti && isExpanded ? (() => {
+      const brandTableHtml = isMulti ? (() => {
         const activeRows = g.active_lots.map((l, idx) => renderBrandLotRow(l, idx + 1)).join("");
         const finishedRows = showFinished ? g.finished_lots.map((l, idx) => renderBrandLotRow(l, g.active_lots.length + idx + 1)).join("") : "";
         const finishedToggle = g.finished_lots.length > 0
@@ -545,7 +564,7 @@
             </button>`
           : "";
         return `
-          <div class="mt-2 border border-slate-200 rounded-xl overflow-hidden bg-white">
+          <div class="border border-slate-200 rounded-xl overflow-hidden bg-white">
             <div class="overflow-x-auto">
               <table class="w-full text-[11px]">
                 <thead class="bg-slate-100 text-slate-500 uppercase text-[9px] tracking-wide">
@@ -575,75 +594,50 @@
         `;
       })() : "";
 
-      const footerButtons = isMulti
-        ? `<div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5 text-xs">
-            <button type="button" onclick="toggleGroupExpand('${safeGroupKeyAttr}')" class="flex-1 py-1.5 px-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition">
-              ${isExpanded ? "▲ Hide Brands" : `▼ View ${g.lots.length} Brands`}
-            </button>
-            <button type="button" onclick="openAddBrandModal('${safeGroupNameAttr}', '${safeCatAttr}', '${safeLocAttr}', '${safePrimaryUnitAttr}')" class="py-1.5 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold rounded-lg transition whitespace-nowrap">
-              + Brand
+      const singleStep = primary.unit === "g" || primary.unit === "ml" ? 100 : 1;
+      const drawerActions = isMulti
+        ? `<div class="flex items-center justify-end gap-2 pt-1">
+            <button type="button" onclick="openAddBrandModal('${safeGroupNameAttr}', '${safeCatAttr}', '${safeLocAttr}', '${safePrimaryUnitAttr}')" class="py-1.5 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold rounded-lg text-xs transition whitespace-nowrap">
+              + Add Brand
             </button>
           </div>`
-        : `<div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs">
-            <button type="button" onclick="consumeItem('${safePrimaryId}', 'decrement', ${primary.unit === "g" || primary.unit === "ml" ? 100 : 1})" class="flex-1 py-1.5 px-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold rounded-lg transition">${primary.unit === "g" || primary.unit === "ml" ? "-100" : "-1"}</button>
-            <button type="button" onclick="consumeItem('${safePrimaryId}', 'increment', ${primary.unit === "g" || primary.unit === "ml" ? 100 : 1})" class="flex-1 py-1.5 px-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold rounded-lg transition border border-emerald-200">${primary.unit === "g" || primary.unit === "ml" ? "+100" : "+1"}</button>
-            <button type="button" onclick="consumeItem('${safePrimaryId}', 'mark_low')" class="flex-1 py-1.5 px-1 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold rounded-lg transition">Low</button>
-            <button type="button" onclick="consumeItem('${safePrimaryId}', 'mark_out')" class="flex-1 py-1.5 px-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg transition">Empty</button>
-            <button type="button" onclick="openAddBrandModal('${safeGroupNameAttr}', '${safeCatAttr}', '${safeLocAttr}', '${safePrimaryUnitAttr}')" title="Add another brand under ${safeGroupNameAttr}" class="py-1.5 px-2 bg-slate-50 hover:bg-emerald-50 text-brand-700 border border-slate-200 font-bold rounded-lg transition">+Brand</button>
+        : `<div class="flex items-center flex-wrap gap-1.5 pt-1 text-xs">
+            <button type="button" onclick="consumeItem('${safePrimaryId}', 'decrement', ${singleStep})" class="flex-1 min-w-[44px] py-1.5 px-1.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-extrabold rounded-lg transition">${singleStep === 100 ? "-100" : "-1"}</button>
+            <button type="button" onclick="consumeItem('${safePrimaryId}', 'increment', ${singleStep})" class="flex-1 min-w-[44px] py-1.5 px-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold rounded-lg transition border border-emerald-200">${singleStep === 100 ? "+100" : "+1"}</button>
+            <button type="button" onclick="consumeItem('${safePrimaryId}', 'mark_low')" class="flex-1 min-w-[44px] py-1.5 px-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold rounded-lg transition">Low</button>
+            <button type="button" onclick="consumeItem('${safePrimaryId}', 'mark_out')" class="flex-1 min-w-[48px] py-1.5 px-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg transition">Empty</button>
+            <button type="button" onclick="openEditModal('${safePrimaryId}')" title="Edit Item" class="py-1.5 px-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 rounded-lg font-bold transition">✎</button>
+            <button type="button" onclick="deleteInventoryItem('${safePrimaryId}')" title="Delete Item" class="py-1.5 px-2 bg-white hover:bg-rose-50 border border-slate-200 text-rose-600 rounded-lg font-bold transition">🗑</button>
+            <button type="button" onclick="openAddBrandModal('${safeGroupNameAttr}', '${safeCatAttr}', '${safeLocAttr}', '${safePrimaryUnitAttr}')" class="py-1.5 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-bold transition whitespace-nowrap">+ Brand</button>
           </div>`;
 
       return `
-        <div class="bg-white rounded-2xl border ${isStarred ? "border-amber-200/80" : "border-slate-200"} p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between space-y-3">
-          <div>
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex-1 min-w-0">
-                <div class="flex items-center justify-between gap-1">
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    <h3 class="font-bold text-slate-900 text-sm leading-snug truncate" title="${escapeHtml(g.group_name)}">${escapeHtml(g.group_name)}</h3>
-                    ${brandCountBadge}
-                  </div>
-                  ${!isMulti ? `<div class="flex items-center space-x-1 ml-1 shrink-0">
-                    <button type="button" onclick="openEditModal('${safePrimaryId}')" title="Edit Item / Alert / Club" class="p-1 text-slate-400 hover:text-brand-600 rounded-lg hover:bg-slate-100 transition">
-                      <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-                    </button>
-                    <button type="button" onclick="deleteInventoryItem('${safePrimaryId}')" title="Delete Item" class="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition">
-                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                    </button>
-                  </div>` : ""}
-                </div>
-                <div class="mt-1">${starBrand}</div>
+        <div class="bg-white rounded-xl border border-brand-300 overflow-hidden shadow-md">
+          ${headerRow}
+          <div class="border-t border-slate-100 bg-slate-50/70 px-3 py-3 space-y-2.5 text-xs">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div class="flex items-center flex-wrap gap-1.5">
+                ${starBrand}
+                ${!isMulti && primary.brand ? `<span class="text-[10px] font-semibold bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-md">${escapeHtml(primary.brand)}</span>` : ""}
               </div>
-              <div class="shrink-0">${statusBadge}</div>
+              <span class="font-semibold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200 text-[10px]">${escapeHtml(g.category)}</span>
             </div>
 
-            <div class="mt-3 space-y-1.5 text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-              <div class="flex items-center justify-between">
-                <div>
-                  <span class="text-slate-400 text-[11px]">${isMulti ? "Total Available:" : "Stock:"}</span>
-                  <span class="font-extrabold text-slate-900 text-sm ml-1">${escapeHtml(g.total_display)}</span>
-                </div>
-                <div class="text-right">
-                  <span class="font-semibold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200 text-[11px]">${escapeHtml(g.category)}</span>
-                </div>
-              </div>
-              ${avgSummaryRow}
-              <div class="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/50 gap-2">
-                <span class="text-slate-500 flex items-center space-x-1 truncate">
-                  <span>📍</span>
-                  <span class="font-medium text-slate-700 truncate">${escapeHtml(g.storage_location || "Kitchen Pantry")}</span>
-                </span>
+            <div class="bg-white border border-slate-200/80 rounded-xl p-2.5 space-y-1.5">
+              <div class="flex items-center justify-between gap-2 text-[11px]">
+                <span class="text-slate-600 truncate">📍 <b class="text-slate-800">${escapeHtml(g.storage_location || "Kitchen Pantry")}</b></span>
                 <button type="button" onclick="openAlertLimitModal('${safeGroupNameAttr}', ${Number(g.alert_threshold) || 0}, '${safeAlertUnitAttr}', '${safeDispAttr}')"
-                  class="text-[10px] font-semibold text-brand-700 bg-white hover:bg-brand-50 border border-slate-200 hover:border-brand-300 px-1.5 py-0.5 rounded-md transition whitespace-nowrap shrink-0">
+                  class="text-[10px] font-semibold text-brand-700 bg-slate-50 hover:bg-brand-50 border border-slate-200 hover:border-brand-300 px-2 py-0.5 rounded-md transition whitespace-nowrap shrink-0">
                   🔔 Alert: ${g.alert_threshold > 0 ? escapeHtml(g.alert_display) : "Off"} ✎
                 </button>
               </div>
+              ${avgSummaryRow}
+              ${cheapestTip}
             </div>
 
-            ${cheapestTip}
             ${brandTableHtml}
+            ${drawerActions}
           </div>
-
-          ${footerButtons}
         </div>
       `;
     }).join("");
