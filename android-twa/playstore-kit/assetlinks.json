@@ -7,7 +7,8 @@
       "namespace": "android_app",
       "package_name": "in.smartpantry.app",
       "sha256_cert_fingerprints": [
-        "00:31:37:9C:58:B0:D2:0B:17:AF:42:5F:6A:6E:B6:A9:E9:4D:4F:A2:CC:BE:8A:5D:31:85:15:74:A8:D8:DB:DE"
+        "00:31:37:9C:58:B0:D2:0B:17:AF:42:5F:6A:6E:B6:A9:E9:4D:4F:A2:CC:BE:8A:5D:31:85:15:74:A8:D8:DB:DE",
+        "2C:4C:46:05:BE:57:27:6C:F1:7E:76:14:22:E5:A6:12:DD:8F:14:B0:89:FD:A7:C1:03:E5:AF:83:8D:8A:D4:64"
       ]
     }
   }
